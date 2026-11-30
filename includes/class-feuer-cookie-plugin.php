@@ -258,7 +258,8 @@ class Feuer_Cookie_Plugin {
 			KEY device_type (device_type),
 			KEY browser_name (browser_name),
 			KEY created_at (created_at),
-			KEY event_period (request_type, created_at)
+			KEY event_period (request_type, created_at),
+			KEY session_type_created (session_token, request_type, created_at)
 		) {$charset};";
 
 		$blocks_sql = "CREATE TABLE {$ip_blocks_table} (
@@ -3762,18 +3763,25 @@ class Feuer_Cookie_Plugin {
 		$daily_stats_table = $this->table_sql('daily_stats');
 
 		if ('page_view' === $type) {
-			$already_seen = $wpdb->get_var(
+			// Use a bounded indexed lookup. This function runs after event insertion,
+			// so one row means this session is new for the day.
+			$day_start = $day . ' 00:00:00';
+			$next_day = (new DateTimeImmutable($day, wp_timezone()))->modify('+1 day')->format('Y-m-d 00:00:00');
+			$recent_events = $wpdb->get_col(
 				$wpdb->prepare(
-					"SELECT COUNT(*) FROM {$events_table}
-					WHERE request_type = 'page_view'
-					AND session_token = %s
-					AND DATE(created_at) = %s",
+					"SELECT id FROM {$events_table}
+					WHERE session_token = %s
+					AND request_type = 'page_view'
+					AND created_at >= %s
+					AND created_at < %s
+					LIMIT 2",
 					$session_token,
-					$day
+					$day_start,
+					$next_day
 				)
 			);
 
-			$unique_visitors = (int) $already_seen <= 1 ? 1 : 0;
+			$unique_visitors = count($recent_events) <= 1 ? 1 : 0;
 		}
 
 		$wpdb->query(
