@@ -1,5 +1,7 @@
 <?php
-
+/**
+ * Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com
+ */
 if (! defined('ABSPATH')) {
 	exit;
 }
@@ -83,6 +85,18 @@ class Feuer_Cookie_Plugin {
 	 */
 	private $diagnostics;
 
+	/** @var Feuer_Cookie_SEO_Audit */
+	private $seo_audit;
+
+	/** @var string Option key for the last local SEO audit. */
+	private $seo_audit_key = 'feuer_cookie_seo_audit_report';
+
+	/** @var bool Avoid repeated legacy request logging. */
+	private $request_logged = false;
+
+	/** @var string Last requested on-demand homepage technical report. */
+	private $technical_audit_key = 'feuer_cookie_technical_audit_report';
+
 	/**
 	 * Return singleton.
 	 *
@@ -102,7 +116,7 @@ class Feuer_Cookie_Plugin {
 	 * @return string
 	 */
 	private function get_banner_summary_text() {
-		return 'Wir verwenden notwendige Funktionen und optionale Statistik, Karten sowie externe Inhalte. Sie koennen akzeptieren, ablehnen oder individuell auswaehlen.';
+		return 'Wir verwenden notwendige Funktionen und optionale Statistik, Karten sowie externe Inhalte. Sie können akzeptieren, ablehnen oder individuell auswählen.';
 	}
 
 	/**
@@ -115,9 +129,16 @@ class Feuer_Cookie_Plugin {
 			'events'      => $wpdb->prefix . 'feu-cookie_events',
 			'daily_stats' => $wpdb->prefix . 'feu-cookie_daily_stats',
 			'ip_blocks'   => $wpdb->prefix . 'feu-cookie_ip_blocks',
+			'traffic'     => $wpdb->prefix . 'feu-cookie_traffic_daily',
+			'session_days' => $wpdb->prefix . 'feu-cookie_session_days',
+			'rate_buckets' => $wpdb->prefix . 'feu-cookie_rate_buckets',
+			// 2.0.0: Tagessummen für Langzeitstatistik und 404-Zähler.
+			'rollup'      => $wpdb->prefix . 'feu-cookie_rollup',
+			'notfound'    => $wpdb->prefix . 'feu-cookie_notfound',
 		);
 
 		$this->diagnostics = new Feuer_Cookie_Diagnostics();
+		$this->seo_audit = new Feuer_Cookie_SEO_Audit();
 		add_action('init', array($this, 'register_hooks'));
 	}
 
@@ -144,6 +165,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	public static function deactivate() {
 		wp_clear_scheduled_hook('feuer_cookie_cleanup_logs');
+		wp_clear_scheduled_hook('feuer_cookie_refresh_googlebot_ranges');
 	}
 
 	/**
@@ -152,7 +174,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $key Table key.
 	 * @return string
 	 */
-	private function table_name($key) {
+	public function table_name($key) {
 		return (string) ($this->tables[ $key ] ?? '');
 	}
 
@@ -162,7 +184,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $key Table key.
 	 * @return string
 	 */
-	private function table_sql($key) {
+	public function table_sql($key) {
 		return '`' . str_replace('`', '``', $this->table_name($key)) . '`';
 	}
 
@@ -173,7 +195,17 @@ class Feuer_Cookie_Plugin {
 	 */
 	public function register_hooks() {
 		$this->migrate_banner_layout_setting();
+		$this->maybe_upgrade_banner_position_12730();
+		$this->maybe_upgrade_banner_simple_201();
+		$this->maybe_upgrade_visitor_ip_privacy_12731();
 		$this->maybe_upgrade_schema();
+		$this->maybe_upgrade_visual_defaults_12722();
+		$this->maybe_rescan_diagnostics_206();
+		add_action('feuer_cookie_rescan_diagnostics', array($this, 'rescan_diagnostics'));
+		// Restore the privacy retention job if it was lost during a migration.
+		if (! wp_next_scheduled('feuer_cookie_cleanup_logs')) {
+			wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'feuer_cookie_cleanup_logs');
+		}
 
 		add_action('admin_menu', array($this, 'register_admin_menu'));
 		add_action('admin_enqueue_scripts', array($this, 'enqueue_admin_assets'));
@@ -182,20 +214,43 @@ class Feuer_Cookie_Plugin {
 		add_action('wp_head', array($this, 'render_gtm_consent_defaults'), 0);
 		add_action('template_redirect', array($this, 'maybe_reset_demo_mode_storage'), -1);
 		add_action('template_redirect', array($this, 'handle_frontend_gate'), 0);
-		add_action('template_redirect', array($this, 'maybe_track_analytics_page_view'), 20);
+		// Collect page views through uncached AJAX; template_redirect is skipped by full-page caches.
+		// Anonymous aggregate requests are distinct from consented session analytics.
+		add_action('wp_ajax_feuer_cookie_public_hit', array($this, 'handle_public_hit_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_public_hit', array($this, 'handle_public_hit_ajax'));
+		add_action('wp_ajax_feuer_cookie_page_view', array($this, 'handle_page_view_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_page_view', array($this, 'handle_page_view_ajax'));
+		add_action('wp_ajax_feuer_cookie_engagement', array($this, 'handle_engagement_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_engagement', array($this, 'handle_engagement_ajax'));
+		add_action('wp_ajax_feuer_cookie_banner_view', array($this, 'handle_banner_view_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_banner_view', array($this, 'handle_banner_view_ajax'));
+		add_action('admin_notices', array($this, 'render_schema_error_notice'));
+		add_filter('admin_footer_text', array($this, 'filter_admin_footer_text'), 20);
+		add_filter('plugin_row_meta', array($this, 'filter_plugin_row_meta'), 10, 2);
+		add_action('wp_ajax_feuer_cookie_status', array($this, 'handle_consent_status_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_status', array($this, 'handle_consent_status_ajax'));
+		add_action('wp_ajax_feuer_cookie_get_nonce', array($this, 'handle_fresh_nonce_ajax'));
+		add_action('wp_ajax_feuer_cookie_diagnostic_ping', array($this, 'handle_diagnostic_ping_ajax'));
+		add_action('wp_ajax_nopriv_feuer_cookie_get_nonce', array($this, 'handle_fresh_nonce_ajax'));
 		add_action('wp_footer', array($this, 'render_consent_banner'), 1);
 		add_action('wp_footer', array($this, 'render_reopen_button'));
 		add_action('wp_ajax_feuer_cookie_set_consent', array($this, 'handle_consent_ajax'));
 		add_action('wp_ajax_nopriv_feuer_cookie_set_consent', array($this, 'handle_consent_ajax'));
 		add_action('admin_post_feuer_cookie_save_settings', array($this, 'handle_settings_save'));
+		add_action('admin_post_feuer_cookie_repair_schema', array($this, 'handle_repair_schema'));
 		add_action('admin_post_feuer_cookie_check_updates', array($this, 'handle_check_updates'));
 		add_action('admin_post_feuer_cookie_add_block', array($this, 'handle_add_block'));
 		add_action('admin_post_feuer_cookie_delete_block', array($this, 'handle_delete_block'));
 		add_action('admin_post_feuer_cookie_run_diagnostics', array($this, 'handle_run_diagnostics'));
 		add_action('admin_post_feuer_cookie_run_seo_audit', array($this, 'handle_run_seo_audit'));
+		add_action('admin_post_feuer_cookie_run_technical_audit', array($this, 'handle_run_technical_audit'));
 		add_action('admin_post_feuer_cookie_export_events', array($this, 'handle_export_events'));
 		add_action('admin_post_feuer_cookie_export_analytics', array($this, 'handle_analytics_export'));
 		add_action('feuer_cookie_cleanup_logs', array($this, 'cleanup_old_logs'));
+		add_action('feuer_cookie_refresh_googlebot_ranges', array($this, 'refresh_googlebot_ranges'));
+		if (! wp_next_scheduled('feuer_cookie_refresh_googlebot_ranges')) {
+			wp_schedule_event(time() + 120, 'daily', 'feuer_cookie_refresh_googlebot_ranges');
+		}
 		add_filter('the_content', array($this, 'filter_content_embeds'), 20);
 		add_filter('pre_do_shortcode_tag', array($this, 'filter_external_shortcode_tag'), 10, 4);
 		add_shortcode('feuer_cookie_header_macro', array($this, 'shortcode_header_macro'));
@@ -223,6 +278,30 @@ class Feuer_Cookie_Plugin {
 		$events_table = $this->table_sql('events');
 		$daily_stats_table = $this->table_sql('daily_stats');
 		$ip_blocks_table = $this->table_sql('ip_blocks');
+		$traffic_table = $this->table_sql('traffic');
+		$session_days_table = $this->table_sql('session_days');
+		$rate_table = $this->table_sql('rate_buckets');
+		$rollup_table = $this->table_sql('rollup');
+		$notfound_table = $this->table_sql('notfound');
+
+		// 2.0.0: aggregierte Tageswerte (keine Sitzungskennungen, keine IP).
+		$rollup_sql = "CREATE TABLE {$rollup_table} (
+			day date NOT NULL,
+			dim varchar(16) NOT NULL,
+			label varchar(191) NOT NULL DEFAULT '',
+			views bigint(20) unsigned NOT NULL DEFAULT 0,
+			sessions bigint(20) unsigned NOT NULL DEFAULT 0,
+			PRIMARY KEY  (day, dim, label),
+			KEY dim_day (dim, day)
+		) {$charset};";
+
+		// 2.0.0: anonyme 404-Zähler je Pfad und Tag.
+		$notfound_sql = "CREATE TABLE {$notfound_table} (
+			day date NOT NULL,
+			request_path varchar(191) NOT NULL,
+			hits bigint(20) unsigned NOT NULL DEFAULT 0,
+			PRIMARY KEY  (day, request_path)
+		) {$charset};";
 
 		$events_sql = "CREATE TABLE {$events_table} (
 			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -233,6 +312,10 @@ class Feuer_Cookie_Plugin {
 			request_path varchar(191) NOT NULL,
 			referrer_url text NULL,
 			referrer_path varchar(191) NULL,
+			traffic_channel varchar(32) NOT NULL DEFAULT '',
+			traffic_source varchar(100) NOT NULL DEFAULT '',
+			traffic_medium varchar(48) NOT NULL DEFAULT '',
+			traffic_campaign varchar(96) NOT NULL DEFAULT '',
 			page_title varchar(191) NULL,
 			ip_address varchar(100) NULL,
 			ip_hash char(64) NOT NULL,
@@ -253,12 +336,15 @@ class Feuer_Cookie_Plugin {
 			KEY request_type (request_type),
 			KEY request_path (request_path),
 			KEY referrer_path (referrer_path),
+			KEY traffic_attribution (request_type, traffic_channel, created_at),
 			KEY country_code (country_code),
+			KEY geo_period (request_type, country_code, created_at),
 			KEY city (city),
 			KEY device_type (device_type),
 			KEY browser_name (browser_name),
 			KEY created_at (created_at),
-			KEY event_period (request_type, created_at)
+			KEY event_period (request_type, created_at),
+			KEY session_period (request_type, session_token, created_at)
 		) {$charset};";
 
 		$blocks_sql = "CREATE TABLE {$ip_blocks_table} (
@@ -280,13 +366,173 @@ class Feuer_Cookie_Plugin {
 			consents_accept bigint(20) unsigned NOT NULL DEFAULT 0,
 			consents_decline bigint(20) unsigned NOT NULL DEFAULT 0,
 			blocked_requests bigint(20) unsigned NOT NULL DEFAULT 0,
+			banner_views bigint(20) unsigned NOT NULL DEFAULT 0,
 			PRIMARY KEY  (day)
 		) {$charset};";
 
-		dbDelta($events_sql);
-		dbDelta($daily_stats_sql);
-		dbDelta($blocks_sql);
+		// Purely aggregate daily counters: no session, IP, fingerprint, URL query or raw user-agent.
+		$traffic_sql = "CREATE TABLE {$traffic_table} (
+			day date NOT NULL,
+			request_path varchar(191) NOT NULL,
+			visitor_type varchar(12) NOT NULL,
+			bot_name varchar(48) NOT NULL DEFAULT '',
+			views bigint(20) unsigned NOT NULL DEFAULT 0,
+			last_seen_at datetime NOT NULL,
+			PRIMARY KEY  (day, request_path, visitor_type, bot_name),
+			KEY visitor_period (visitor_type, day),
+			KEY bot_period (bot_name, day)
+		) {$charset};";
+
+		// Atomic uniqueness: one pseudonymous session per local calendar day.
+		$session_sql = "CREATE TABLE {$session_days_table} (
+			day date NOT NULL,
+			session_token varchar(64) NOT NULL,
+			PRIMARY KEY  (day, session_token)
+		) {$charset};";
+
+		// Atomic request budget without IP, cookies or session identifiers.
+		$rate_sql = "CREATE TABLE {$rate_table} (
+			bucket_key varchar(32) NOT NULL,
+			hits int(10) unsigned NOT NULL DEFAULT 0,
+			expires_at datetime NOT NULL,
+			PRIMARY KEY  (bucket_key),
+			KEY expires_at (expires_at)
+		) {$charset};";
+
+		$wpdb->last_error = '';
+		// 1.27.32: dbDelta() nur für fehlende Tabellen. Bei bestehenden Tabellen
+		// scheitert es am Bindestrich im Präfix und schreibt "already exists" ins Log.
+		$schema_sql = array(
+			'session_days' => $session_sql,
+			'rate_buckets' => $rate_sql,
+			'traffic'      => $traffic_sql,
+			'events'       => $events_sql,
+			'daily_stats'  => $daily_stats_sql,
+			'ip_blocks'    => $blocks_sql,
+			'rollup'       => $rollup_sql,
+			'notfound'     => $notfound_sql,
+		);
+		foreach ($schema_sql as $schema_key => $schema_create) {
+			if (! $this->table_exists($schema_key)) {
+				dbDelta($schema_create);
+			}
+		}
+
+		/*
+		 * dbDelta() runs "DESCRIBE {$table}" without backticks. With the hyphen in
+		 * the "feu-cookie" table prefix that query fails, dbDelta then treats every
+		 * existing table as new and never adds columns or indexes from later
+		 * versions. Add the missing parts explicitly.
+		 */
+		$this->add_missing_schema_parts('session_days', $session_sql);
+		$this->add_missing_schema_parts('rate_buckets', $rate_sql);
+		$this->add_missing_schema_parts('traffic', $traffic_sql);
+		$this->add_missing_schema_parts('events', $events_sql);
+		$this->add_missing_schema_parts('daily_stats', $daily_stats_sql);
+		$this->add_missing_schema_parts('ip_blocks', $blocks_sql);
+		$this->add_missing_schema_parts('rollup', $rollup_sql);
+		$this->add_missing_schema_parts('notfound', $notfound_sql);
+
+		// dbDelta() reports attempted alterations, not successful full-schema deployment.
+		// Never mark an incomplete schema as current; preserve the error for Status.
+		$errors = $this->verify_required_schema();
+		if ($errors) {
+			update_option('feuer_cookie_schema_last_error', array(
+				'at' => current_time('mysql'),
+				'message' => implode('; ', $errors),
+			), false);
+			return false;
+		}
+		delete_option('feuer_cookie_schema_last_error');
 		update_option($this->schema_version_key, FEUER_COOKIE_VERSION);
+		return true;
+	}
+
+	/**
+	 * Add columns and plain indexes from a CREATE TABLE statement that an
+	 * existing table lacks. Never drops or changes existing columns.
+	 *
+	 * @param string $key        Internal table key.
+	 * @param string $create_sql CREATE TABLE statement owned by this plugin.
+	 * @return void
+	 */
+	private function add_missing_schema_parts($key, $create_sql) {
+		global $wpdb;
+		if (! $this->table_exists($key)) {
+			return;
+		}
+		$table   = $this->table_sql($key);
+		$columns = array_map('strtolower', (array) $wpdb->get_col("SHOW COLUMNS FROM {$table}"));
+		$indexes = array_map('strtolower', (array) $wpdb->get_col("SHOW INDEX FROM {$table}", 2));
+		$start   = strpos($create_sql, '(');
+		$end     = strrpos($create_sql, ')');
+		if (false === $start || false === $end) {
+			return;
+		}
+		$lines = preg_split('/,\s*\n/', substr($create_sql, $start + 1, $end - $start - 1));
+		foreach ((array) $lines as $line) {
+			$line = trim($line);
+			if ('' === $line) {
+				continue;
+			}
+			if (preg_match('/^KEY\s+([a-z0-9_]+)\s*\(([a-z0-9_,\s()]+)\)$/i', $line, $match)) {
+				if (! in_array(strtolower($match[1]), $indexes, true)) {
+					$wpdb->query("ALTER TABLE {$table} ADD KEY `{$match[1]}` ({$match[2]})"); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed internal schema.
+				}
+				continue;
+			}
+			if (preg_match('/^(PRIMARY|UNIQUE|INDEX|FULLTEXT)\b/i', $line)) {
+				continue;
+			}
+			if (preg_match('/^([a-z0-9_]+)\s+(.+)$/i', $line, $match) && ! in_array(strtolower($match[1]), $columns, true)) {
+				$wpdb->query("ALTER TABLE {$table} ADD COLUMN `{$match[1]}` {$match[2]}"); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed internal schema.
+			}
+		}
+	}
+
+	/**
+	 * Verify tables, required columns and indexes following dbDelta.
+	 * Only fixed, internally owned identifiers can reach SHOW queries.
+	 *
+	 * @return array<int,string> Human-readable schema defects.
+	 */
+	private function verify_required_schema() {
+		global $wpdb;
+		$requirements = array(
+			'events' => array('columns' => array('id', 'session_token', 'consent_state', 'request_type', 'request_path', 'country_code', 'country_name', 'ip_hash', 'traffic_channel', 'traffic_source', 'traffic_medium', 'traffic_campaign', 'created_at'), 'indexes' => array('PRIMARY', 'event_period', 'session_period', 'traffic_attribution', 'geo_period')),
+			'traffic' => array('columns' => array('day', 'request_path', 'visitor_type', 'bot_name', 'views', 'last_seen_at'), 'indexes' => array('PRIMARY', 'visitor_period')),
+			'daily_stats' => array('columns' => array('day', 'page_views', 'unique_visitors', 'banner_views'), 'indexes' => array('PRIMARY')),
+			'ip_blocks' => array('columns' => array('id', 'ip_pattern', 'is_active'), 'indexes' => array('PRIMARY')),
+			'session_days' => array('columns' => array('day', 'session_token'), 'indexes' => array('PRIMARY')),
+			'rate_buckets' => array('columns' => array('bucket_key','hits','expires_at'), 'indexes' => array('PRIMARY','expires_at')),
+			'rollup' => array('columns' => array('day', 'dim', 'label', 'views', 'sessions'), 'indexes' => array('PRIMARY', 'dim_day')),
+			'notfound' => array('columns' => array('day', 'request_path', 'hits'), 'indexes' => array('PRIMARY')),
+		);
+		$errors = array();
+		foreach ($requirements as $key => $needs) {
+			$wpdb->last_error = '';
+			if (! $this->table_exists($key)) {
+				$errors[] = 'Tabelle fehlt: ' . $key;
+				continue;
+			}
+			$table = $this->table_sql($key);
+			$columns = (array) $wpdb->get_col("SHOW COLUMNS FROM {$table}");
+			foreach ($needs['columns'] as $column) {
+				if (! in_array($column, $columns, true)) {
+					$errors[] = $key . ': Spalte ' . $column . ' fehlt';
+				}
+			}
+			$keys = (array) $wpdb->get_col("SHOW INDEX FROM {$table}", 2);
+			foreach ($needs['indexes'] as $index) {
+				if (! in_array($index, $keys, true)) {
+					$errors[] = $key . ': Index ' . $index . ' fehlt';
+				}
+			}
+			if ('' !== (string) $wpdb->last_error) {
+				$errors[] = $key . ': MySQL-Fehler (' . substr((string) $wpdb->last_error, 0, 150) . ')';
+			}
+		}
+		return array_values(array_unique($errors));
 	}
 
 	/**
@@ -298,7 +544,14 @@ class Feuer_Cookie_Plugin {
 		if (get_option($this->schema_version_key) === FEUER_COOKIE_VERSION) {
 			return;
 		}
-
+		// Retry failed installations after five minutes instead of repeatedly running
+		// dbDelta on every cached-page/AJAX request.
+		// 2.0.0: Sperre gilt nur für dieselbe Version, damit ein fehlgeschlagener
+		// Lauf der Vorversion das Update nicht verzögert.
+		if (FEUER_COOKIE_VERSION === get_transient('feuer_cookie_schema_retry_wait')) {
+			return;
+		}
+		set_transient('feuer_cookie_schema_retry_wait', FEUER_COOKIE_VERSION, 5 * MINUTE_IN_SECONDS);
 		$this->create_tables();
 	}
 
@@ -323,6 +576,115 @@ class Feuer_Cookie_Plugin {
 		if (! is_array(get_option($this->consent_log_key))) {
 			add_option($this->consent_log_key, array($this->build_revision_log_entry($settings)));
 		}
+	}
+
+
+	/**
+	 * One-time visual refresh for the mobile-first white consent UI and cookie reopen button.
+	 *
+	 * @return void
+	 */
+	private function maybe_upgrade_visual_defaults_12722() {
+		$flag = 'feuer_cookie_visual_refresh_12722';
+
+		if (get_option($flag)) {
+			return;
+		}
+
+		$settings = get_option($this->settings_key);
+
+		if (! is_array($settings)) {
+			update_option($flag, 1, false);
+			return;
+		}
+
+		$settings['panel_button_shape'] = 'cookie';
+		$settings['panel_button_icon']  = 'cookie';
+		$settings['panel_button_color'] = 'amber';
+		update_option($this->settings_key, $settings);
+		update_option($flag, 1, false);
+	}
+
+	/**
+	 * Older consent choices were made when local analytics did not store IPs.
+	 * Update the stated processing scope and require a new consent decision first.
+	 */
+	private function maybe_upgrade_visitor_ip_privacy_12731() {
+		$key = 'feuer_cookie_visitor_ip_privacy_12731';
+		if (get_option($key)) { return; }
+		$settings = get_option($this->settings_key);
+		if (is_array($settings) && ! array_key_exists('visitor_ip_mode', $settings)) {
+			$settings['visitor_ip_mode'] = 'masked';
+			$settings['consent_revision'] = (string) ($settings['consent_revision'] ?? FEUER_COOKIE_VERSION) . '-ip-' . bin2hex(random_bytes(6));
+			update_option($this->settings_key, $settings);
+		}
+		update_option($key, 1, false);
+	}
+
+	/**
+	 * First-visit banner refresh: replace the former narrow right-hand default.
+	 * Other administrator-selected layouts are preserved. Run at most once.
+	 *
+	 * @return void
+	 */
+	private function maybe_upgrade_banner_position_12730() {
+		$flag = 'feuer_cookie_banner_position_12730';
+		if (get_option($flag)) {
+			return;
+		}
+		$settings = get_option($this->settings_key);
+		if (is_array($settings) && (! isset($settings['banner_layout']) || 'bottom-right' === $settings['banner_layout'])) {
+			$settings['banner_layout'] = 'center-modal';
+			update_option($this->settings_key, $settings);
+		}
+		update_option($flag, 1, false);
+	}
+
+	/**
+	 * 2.0.6: Gespeicherten Diagnosebericht nach dem Update einmalig erneuern.
+	 *
+	 * @return void
+	 */
+	private function maybe_rescan_diagnostics_206() {
+		$flag = 'feuer_cookie_diagnostics_rescan_206';
+		if (get_option($flag)) {
+			return;
+		}
+		update_option($flag, 1, false);
+		// Alter Bericht kann Fehltreffer enthalten (z. B. PayPal aus Verwaltungsseiten
+		// fremder Plugins). Einmalig im Hintergrund neu prüfen, nie im Seitenaufruf.
+		if (get_option($this->diagnostics_key) && ! wp_next_scheduled('feuer_cookie_rescan_diagnostics')) {
+			wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'feuer_cookie_rescan_diagnostics');
+		}
+	}
+
+	/**
+	 * 2.0.6: Diagnose per WP-Cron neu ausführen und Bericht speichern.
+	 *
+	 * @return void
+	 */
+	public function rescan_diagnostics() {
+		update_option($this->diagnostics_key, $this->diagnostics->scan());
+	}
+
+	/**
+	 * 2.0.1: Der bisherige Standard „Mittig“ wird einmalig auf die schlichte Leiste
+	 * umgestellt. Andere, bewusst gewählte Positionen bleiben erhalten. Die Position
+	 * gehört nicht zum Consent-Hash, Besucher müssen also nicht erneut zustimmen.
+	 *
+	 * @return void
+	 */
+	private function maybe_upgrade_banner_simple_201() {
+		$flag = 'feuer_cookie_banner_simple_201';
+		if (get_option($flag)) {
+			return;
+		}
+		$settings = get_option($this->settings_key);
+		if (is_array($settings) && (! isset($settings['banner_layout']) || 'center-modal' === $settings['banner_layout'])) {
+			$settings['banner_layout'] = 'simple-bar';
+			update_option($this->settings_key, $settings);
+		}
+		update_option($flag, 1, false);
 	}
 
 	/**
@@ -362,7 +724,10 @@ class Feuer_Cookie_Plugin {
 		);
 
 		add_submenu_page('feuer-cookie', 'Übersicht', 'Übersicht', 'manage_options', 'feuer-cookie', array($this, 'render_overview_page'));
-		add_submenu_page('feuer-cookie', 'Statistik', 'Statistik', 'manage_options', 'feuer-cookie-analytics', array($this, 'render_analytics_page'));
+		add_submenu_page('feuer-cookie', 'Statistik', 'Statistik', 'manage_options', 'feuer-cookie-analytics', array(Feuer_Cookie_Stats_Dashboard::instance(), 'render_page'));
+		add_submenu_page('feuer-cookie', 'Weltkarte', 'Weltkarte', 'manage_options', 'feuer-cookie-world', array($this, 'render_world_map_page'));
+		add_submenu_page('feuer-cookie', 'Live Traffic', 'Live Traffic', 'manage_options', 'feuer-cookie-live', array(Feuer_Cookie_Live_Traffic::instance(), 'render_admin_page'));
+		add_submenu_page('feuer-cookie', 'Analyse', 'Analyse', 'manage_options', 'feuer-cookie-analysis', array($this, 'render_analysis_page'));
 		add_submenu_page('feuer-cookie', 'Besucher', 'Besucher', 'manage_options', 'feuer-cookie-visitors', array($this, 'render_visitors_page'));
 		add_submenu_page('feuer-cookie', 'Status', 'Status', 'manage_options', 'feuer-cookie-status', array($this, 'render_status_page'));
 		add_submenu_page('feuer-cookie', 'IP-Sperrliste', 'IP-Sperrliste', 'manage_options', 'feuer-cookie-blocklist', array($this, 'render_blocklist_page'));
@@ -370,6 +735,8 @@ class Feuer_Cookie_Plugin {
 		add_submenu_page('feuer-cookie', 'SEO-Audit', 'SEO-Audit', 'manage_options', 'feuer-cookie-seo-audit', array($this, 'render_seo_audit_page'));
 		add_submenu_page('feuer-cookie', 'Einstellungen', 'Einstellungen', 'manage_options', 'feuer-cookie-settings', array($this, 'render_settings_page'));
 		add_submenu_page('feuer-cookie', 'Dokumentation', 'Dokumentation', 'manage_options', 'feuer-cookie-docs', array($this, 'render_docs_page'));
+		// 2.0.0: weitere Seiten aus den Modulen (Berichte, Indexierung, Consent-Nachweis, Cookie-Scanner, Änderungen).
+		do_action('feuer_cookie_admin_menu');
 	}
 
 	/**
@@ -401,11 +768,11 @@ class Feuer_Cookie_Plugin {
 			<div class="feuer-cookie-dashboard-widget__hero">
 				<div>
 					<p class="feuer-cookie-dashboard-widget__eyebrow"><span class="dashicons dashicons-shield-alt" aria-hidden="true"></span> Consent & Statistik</p>
-					<h3>Besucher heute im Blick</h3>
+					<h3>Website-Zugriffe heute</h3>
 				</div>
 				<div class="feuer-cookie-dashboard-widget__score">
 					<span><?php echo esc_html(number_format_i18n((int) $stats['today_visitors'])); ?></span>
-					<small>Besucher</small>
+					<small>Opt-in Sitzungen</small>
 				</div>
 			</div>
 
@@ -418,25 +785,26 @@ class Feuer_Cookie_Plugin {
 
 			<div id="feuer-cookie-dashboard-panel-today" class="feuer-cookie-dashboard-panel is-active" role="tabpanel" aria-labelledby="feuer-cookie-dashboard-tab-today" tabindex="0" data-feuer-cookie-dashboard-panel="today">
 				<div class="feuer-cookie-dashboard-metrics">
-					<?php $this->render_dashboard_metric('Aufrufe', (int) $stats['today_page_views'], 'dashicons-chart-bar'); ?>
-					<?php $this->render_dashboard_metric('Besucher', (int) $stats['today_visitors'], 'dashicons-groups'); ?>
-					<?php $this->render_dashboard_metric('Cookie-Auswahl', (int) $stats['today_consent_total'], 'dashicons-privacy'); ?>
+					<?php $this->render_dashboard_metric('Browser-Aufrufe', (int) $stats['today_anonymous_hits'], 'dashicons-visibility'); ?>
+					<?php $this->render_dashboard_metric('Robot-Aufrufe', (int) $stats['today_robot_hits'], 'dashicons-search'); ?>
+					<?php $this->render_dashboard_metric('Opt-in Sitzungen', (int) $stats['today_visitors'], 'dashicons-groups'); ?>
 				</div>
 				<?php $this->render_dashboard_top_pages($stats['today_top_pages']); ?>
 			</div>
 
 			<div id="feuer-cookie-dashboard-panel-week" class="feuer-cookie-dashboard-panel" role="tabpanel" aria-labelledby="feuer-cookie-dashboard-tab-week" tabindex="0" data-feuer-cookie-dashboard-panel="week" hidden>
 				<div class="feuer-cookie-dashboard-metrics">
-					<?php $this->render_dashboard_metric('Aufrufe', (int) $stats['week_page_views'], 'dashicons-chart-line'); ?>
-					<?php $this->render_dashboard_metric('Besucher', (int) $stats['week_visitors'], 'dashicons-admin-users'); ?>
-					<?php $this->render_dashboard_metric('Engagement', (int) $stats['week_engagement'], 'dashicons-clock'); ?>
+					<?php $this->render_dashboard_metric('Browser-Aufrufe', (int) $stats['week_anonymous_hits'], 'dashicons-chart-line'); ?>
+					<?php $this->render_dashboard_metric('Robot-Aufrufe', (int) $stats['week_robot_hits'], 'dashicons-search'); ?>
+					<?php $this->render_dashboard_metric('Opt-in Sitzungen', (int) $stats['week_visitors'], 'dashicons-admin-users'); ?>
+					<?php $this->render_dashboard_metric('Aktive Zeit (Min.)', (int) floor((int) $stats['week_active_seconds'] / 60), 'dashicons-clock'); ?>
 				</div>
-				<p class="feuer-cookie-dashboard-note">Zeitraum: letzte 7 Tage, Robots ausgeschlossen.</p>
+				<p class="feuer-cookie-dashboard-note">Browser-Aufrufe sind anonym aggregierte Seitenrequests, keine eindeutig identifizierten Besucher. Robots gesondert.</p>
 			</div>
 
 			<div id="feuer-cookie-dashboard-panel-cookie" class="feuer-cookie-dashboard-panel" role="tabpanel" aria-labelledby="feuer-cookie-dashboard-tab-cookie" tabindex="0" data-feuer-cookie-dashboard-panel="cookie" hidden>
 				<div class="feuer-cookie-dashboard-metrics">
-					<?php $this->render_dashboard_metric('Bestaetigt', (int) $stats['week_consent_optional'], 'dashicons-yes'); ?>
+					<?php $this->render_dashboard_metric('Bestätigt', (int) $stats['week_consent_optional'], 'dashicons-yes'); ?>
 					<?php $this->render_dashboard_metric('Nur erforderlich', (int) $stats['week_consent_necessary'], 'dashicons-lock'); ?>
 					<?php $this->render_dashboard_metric('Quote', (string) $stats['week_consent_rate'] . '%', 'dashicons-chart-pie'); ?>
 				</div>
@@ -445,7 +813,7 @@ class Feuer_Cookie_Plugin {
 
 			<div id="feuer-cookie-dashboard-panel-status" class="feuer-cookie-dashboard-panel" role="tabpanel" aria-labelledby="feuer-cookie-dashboard-tab-status" tabindex="0" data-feuer-cookie-dashboard-panel="status" hidden>
 				<div class="feuer-cookie-dashboard-status">
-					<p><span class="dashicons dashicons-database" aria-hidden="true"></span> Tabellen: <strong><?php echo $stats['tables_ok'] ? 'OK' : 'Pruefen'; ?></strong></p>
+					<p><span class="dashicons dashicons-database" aria-hidden="true"></span> Tabellen: <strong><?php echo $stats['tables_ok'] ? 'OK' : 'Prüfen'; ?></strong></p>
 					<p><span class="dashicons dashicons-admin-network" aria-hidden="true"></span> Realtime 15 Min.: <strong><?php echo esc_html(number_format_i18n((int) $stats['active_15m'])); ?></strong></p>
 					<p><span class="dashicons dashicons-admin-tools" aria-hidden="true"></span> Admin-Bypass: <strong><?php echo $stats['admin_bypass'] ? 'Aktiv' : 'Aus'; ?></strong></p>
 					<p><span class="dashicons dashicons-warning" aria-hidden="true"></span> Demo-Modus: <strong><?php echo $stats['demo_mode'] ? 'Aktiv' : 'Aus'; ?></strong></p>
@@ -453,7 +821,7 @@ class Feuer_Cookie_Plugin {
 			</div>
 
 			<div class="feuer-cookie-dashboard-actions">
-				<a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie')); ?>">Uebersicht</a>
+				<a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie')); ?>">Übersicht</a>
 				<a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-visitors')); ?>">Besucher</a>
 				<a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-status')); ?>">Status</a>
 			</div>
@@ -470,15 +838,20 @@ class Feuer_Cookie_Plugin {
 		global $wpdb;
 
 		$settings = $this->get_settings();
-		$tables_ok = $this->table_exists('events') && $this->table_exists('daily_stats');
+		$tables_ok = $this->table_exists('events') && $this->table_exists('daily_stats') && $this->table_exists('traffic') && $this->table_exists('session_days') && $this->table_exists('rate_buckets');
 		$empty = array(
 			'today_page_views'       => 0,
+			'today_anonymous_hits'   => 0,
+			'today_robot_hits'       => 0,
+			'week_anonymous_hits'    => 0,
+			'week_robot_hits'        => 0,
 			'today_visitors'         => 0,
 			'today_consent_total'    => 0,
 			'today_top_pages'        => array(),
 			'week_page_views'        => 0,
 			'week_visitors'          => 0,
 			'week_engagement'        => 0,
+			'week_active_seconds'     => 0,
 			'week_consent_optional'  => 0,
 			'week_consent_necessary' => 0,
 			'week_consent_rate'      => 0,
@@ -489,14 +862,26 @@ class Feuer_Cookie_Plugin {
 			'demo_mode'              => ! empty($settings['demo_mode']),
 		);
 
-		if (! $tables_ok) {
+		$traffic_today = $this->get_aggregate_traffic_report(1);
+		$traffic_week = $this->get_aggregate_traffic_report(7);
+		$empty['today_anonymous_hits'] = (int) $traffic_today['browser'];
+		$empty['today_robot_hits'] = (int) $traffic_today['robot'];
+		$empty['week_anonymous_hits'] = (int) $traffic_week['browser'];
+		$empty['week_robot_hits'] = (int) $traffic_week['robot'];
+		$empty['today_top_pages'] = array_slice(array_map(static function ($page) {
+			return array('request_path' => (string) $page['request_path'], 'hits' => (int) $page['views']);
+		}, array_filter((array) $traffic_today['pages'], static function ($page) {
+			return 'browser' === (string) $page['visitor_type'];
+		})), 0, 4);
+
+		if (! $this->table_exists('events') || ! $this->table_exists('daily_stats')) {
 			return $empty;
 		}
 
 		$events_table = $this->table_sql('events');
-		$today_start  = wp_date('Y-m-d 00:00:00', current_time('timestamp'));
-		$week_start   = wp_date('Y-m-d H:i:s', current_time('timestamp') - (7 * DAY_IN_SECONDS));
-		$since_15     = wp_date('Y-m-d H:i:s', current_time('timestamp') - (15 * MINUTE_IN_SECONDS));
+		$today_start  = wp_date('Y-m-d 00:00:00', time());
+		$week_start   = wp_date('Y-m-d H:i:s', time() - (7 * DAY_IN_SECONDS));
+		$since_15     = wp_date('Y-m-d H:i:s', time() - (15 * MINUTE_IN_SECONDS));
 
 		$optional_sql = "request_type IN ('consent_accept_all', 'consent_custom', 'consent_service_allow')";
 
@@ -508,24 +893,17 @@ class Feuer_Cookie_Plugin {
 		$empty['week_page_views'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$events_table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s", $week_start));
 		$empty['week_visitors'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s", $week_start));
 		$empty['week_engagement'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$events_table} WHERE request_type = 'page_engagement' AND is_robot = 0 AND created_at >= %s", $week_start));
+		$engagement_metas = $wpdb->get_col($wpdb->prepare("SELECT meta_json FROM {$events_table} WHERE request_type = 'page_engagement' AND is_robot = 0 AND created_at >= %s ORDER BY created_at DESC LIMIT 10000", $week_start));
+		foreach ((array) $engagement_metas as $meta_json) {
+			$meta = json_decode((string) $meta_json, true);
+			$empty['week_active_seconds'] += max(0, min(3600, (int) ($meta['active_seconds'] ?? 0)));
+		}
 		$empty['week_consent_optional'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$events_table} WHERE {$optional_sql} AND is_robot = 0 AND created_at >= %s", $week_start));
 		$empty['week_consent_necessary'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$events_table} WHERE request_type = 'consent_necessary' AND is_robot = 0 AND created_at >= %s", $week_start));
 		$week_consent_total = $empty['week_consent_optional'] + $empty['week_consent_necessary'];
 		$empty['week_consent_rate'] = $week_consent_total > 0 ? (int) round(($empty['week_consent_optional'] / $week_consent_total) * 100) : 0;
 		$empty['last_consent'] = $this->get_last_consent_time() ?: '-';
-		$empty['active_15m'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE is_robot = 0 AND created_at >= %s", $since_15));
-		$empty['today_top_pages'] = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT request_path, COUNT(*) AS hits
-				FROM {$events_table}
-				WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s
-				GROUP BY request_path
-				ORDER BY hits DESC
-				LIMIT 4",
-				$today_start
-			),
-			ARRAY_A
-		);
+		$empty['active_15m'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s", $since_15));
 
 		return $empty;
 	}
@@ -587,6 +965,9 @@ class Feuer_Cookie_Plugin {
 		}
 
 		wp_enqueue_style('feuer-cookie-admin', FEUER_COOKIE_URL . 'assets/css/admin.css', array(), FEUER_COOKIE_VERSION);
+		if (false !== strpos($hook, 'feuer-cookie-settings')) {
+			wp_enqueue_style('feuer-cookie-buttons', FEUER_COOKIE_URL . 'assets/css/buttons.css', array(), FEUER_COOKIE_VERSION);
+		}
 		wp_enqueue_script('feuer-cookie-admin', FEUER_COOKIE_URL . 'assets/js/admin.js', array('jquery'), FEUER_COOKIE_VERSION, true);
 		wp_localize_script(
 			'feuer-cookie-admin',
@@ -597,11 +978,16 @@ class Feuer_Cookie_Plugin {
 				'currentUrl'      => $this->get_settings_page_url($this->get_current_settings_tab()),
 				'localStorageKey' => 'feuer-cookie:' . $this->get_cookie_name('consent') . ':record',
 				'messages'        => array(
-					'cleared' => 'Die gespeicherte Einwilligung in diesem Browser wurde geloescht.',
-					'error'   => 'Die Einwilligung konnte nicht geloescht werden.',
+					'cleared' => 'Die gespeicherte Einwilligung in diesem Browser wurde gelöscht.',
+					'error'   => 'Die Einwilligung konnte nicht gelöscht werden.',
 				),
 			)
 		);
+
+		if (false !== strpos($hook, 'feuer-cookie-world') || false !== strpos($hook, 'feuer-cookie-analytics')) {
+			wp_enqueue_style('feuer-cookie-world-map', FEUER_COOKIE_URL . 'assets/css/world-map.css', array('feuer-cookie-admin'), FEUER_COOKIE_VERSION);
+			wp_enqueue_script('feuer-cookie-world-map', FEUER_COOKIE_URL . 'assets/js/world-map.js', array(), FEUER_COOKIE_VERSION, true);
+		}
 
 		if (false !== strpos($hook, 'feuer-cookie')) {
 			wp_enqueue_media();
@@ -618,14 +1004,8 @@ class Feuer_Cookie_Plugin {
 			return;
 		}
 
-		if ($this->is_robot_request()) {
-			return;
-		}
-
-		if ($this->is_admin_bypass_active()) {
-			return;
-		}
-
+		// Always enqueue on public pages. Crawlers and logged-in admins can also
+		// warm shared caches; status AJAX controls visibility per request.
 		$this->register_frontend_assets();
 	}
 
@@ -636,6 +1016,14 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function register_frontend_assets() {
 		wp_enqueue_style('feuer-cookie-frontend', FEUER_COOKIE_URL . 'assets/css/frontend.css', array(), FEUER_COOKIE_VERSION);
+		wp_enqueue_style('feuer-cookie-consent-v2', FEUER_COOKIE_URL . 'assets/css/consent-v2.css', array('feuer-cookie-frontend'), FEUER_COOKIE_VERSION);
+		wp_enqueue_style('feuer-cookie-banner-layout', FEUER_COOKIE_URL . 'assets/css/banner-layout.css', array('feuer-cookie-consent-v2'), FEUER_COOKIE_VERSION);
+		// 1.27.32: floating button, unified settings dialog and focus styles (last layer).
+		wp_enqueue_style('feuer-cookie-ui-132', FEUER_COOKIE_URL . 'assets/css/ui-132.css', array('feuer-cookie-banner-layout'), FEUER_COOKIE_VERSION);
+		// 2.0.1: schlichte Leiste (Standard).
+		wp_enqueue_style('feuer-cookie-banner-simple', FEUER_COOKIE_URL . 'assets/css/banner-simple.css', array('feuer-cookie-ui-132'), FEUER_COOKIE_VERSION);
+		// 2.0.5: wählbare Knopf-Designs.
+		wp_enqueue_style('feuer-cookie-buttons', FEUER_COOKIE_URL . 'assets/css/buttons.css', array('feuer-cookie-banner-simple'), FEUER_COOKIE_VERSION);
 		wp_enqueue_script('feuer-cookie-frontend', FEUER_COOKIE_URL . 'assets/js/frontend.js', array(), FEUER_COOKIE_VERSION, true);
 		wp_localize_script(
 			'feuer-cookie-frontend',
@@ -651,9 +1039,8 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function get_frontend_config() {
 		$settings       = $this->get_settings();
-		$preferences    = $this->get_saved_preferences();
-		$consent_record = $this->get_saved_consent_record();
 
+		// Never embed a particular visitor's consent record in cacheable HTML.
 		return array(
 			'ajaxUrl'         => admin_url('admin-ajax.php'),
 			'nonce'           => wp_create_nonce('feuer_cookie_consent'),
@@ -664,13 +1051,15 @@ class Feuer_Cookie_Plugin {
 			'reopenLabel'     => $settings['reopen_label'],
 			'settingsLabel'   => $settings['settings_label'],
 			'serviceAllowLabel' => $settings['service_allow_label'],
-			'preferences'     => $preferences,
-			'consentState'    => $this->get_consent_state(),
-			'consentRecord'   => $consent_record,
+			'preferences'     => $this->get_default_preferences(),
+			'consentState'    => 'unknown',
+			'consentRecord'   => null,
 			'demoMode'        => $this->is_demo_mode_active(),
 			'gtmConsentMode'  => ! empty($settings['gtm_consent_mode']),
-			'gtmConsent'      => $this->get_gtm_consent_payload(),
+			'gtmConsent'      => $this->get_denied_gtm_consent_payload(),
 			'localStorageKey' => 'feuer-cookie:' . $this->get_cookie_name('consent') . ':record',
+			'displayMode'     => $settings['banner_display_mode'],
+			'integrations'    => class_exists('Feuer_Cookie_Sister_Plugins') ? Feuer_Cookie_Sister_Plugins::js_resource_map() : array(),
 		);
 	}
 
@@ -683,7 +1072,7 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function render_gtm_consent_defaults() {
-		if (! $this->should_handle_frontend_request() || $this->is_robot_request()) {
+		if (! $this->should_handle_frontend_request()) {
 			return;
 		}
 
@@ -691,13 +1080,33 @@ class Feuer_Cookie_Plugin {
 			return;
 		}
 
-		$payload = wp_json_encode($this->get_gtm_consent_payload());
+		// Consent must always default to denied in cacheable HTML. The uncached
+		// page-view endpoint communicates the actual user choice after loading.
+		$payload = wp_json_encode($this->get_denied_gtm_consent_payload());
 
 		if (! $payload) {
 			return;
 		}
 
 		echo '<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("consent","default",' . $payload . ');</script>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+	}
+
+	/**
+	 * Consent Mode baseline for every visitor, independent of HTML caching.
+	 *
+	 * @return array<string,string|int>
+	 */
+	private function get_denied_gtm_consent_payload() {
+		return array(
+			'ad_storage'              => 'denied',
+			'ad_user_data'            => 'denied',
+			'ad_personalization'      => 'denied',
+			'analytics_storage'       => 'denied',
+			'functionality_storage'   => 'denied',
+			'personalization_storage' => 'denied',
+			'security_storage'        => 'denied',
+			'wait_for_update'         => 500,
+		);
 	}
 
 	/**
@@ -768,6 +1177,14 @@ class Feuer_Cookie_Plugin {
 			'<link rel="stylesheet" id="feuer-cookie-frontend-css" href="%s" media="all">' . "\n",
 			esc_url(FEUER_COOKIE_URL . 'assets/css/frontend.css?ver=' . FEUER_COOKIE_VERSION)
 		);
+		printf(
+			'<link rel="stylesheet" id="feuer-cookie-consent-v2-css" href="%s" media="all">' . "\n",
+			esc_url(FEUER_COOKIE_URL . 'assets/css/consent-v2.css?ver=' . FEUER_COOKIE_VERSION)
+		);
+		printf(
+			'<link rel="stylesheet" id="feuer-cookie-banner-layout-css" href="%s" media="all">' . "\n",
+			esc_url(FEUER_COOKIE_URL . 'assets/css/banner-layout.css?ver=' . FEUER_COOKIE_VERSION)
+		);
 	}
 
 	/**
@@ -805,6 +1222,18 @@ class Feuer_Cookie_Plugin {
 				$html .= sprintf(
 					'<link rel="stylesheet" id="feuer-cookie-frontend-css" href="%s" media="all">' . "\n",
 					esc_url(FEUER_COOKIE_URL . 'assets/css/frontend.css?ver=' . FEUER_COOKIE_VERSION)
+				);
+			}
+			if (! wp_style_is('feuer-cookie-consent-v2', 'done') && ! wp_style_is('feuer-cookie-consent-v2', 'enqueued')) {
+				$html .= sprintf(
+					'<link rel="stylesheet" id="feuer-cookie-consent-v2-css" href="%s" media="all">' . "\n",
+					esc_url(FEUER_COOKIE_URL . 'assets/css/consent-v2.css?ver=' . FEUER_COOKIE_VERSION)
+				);
+			}
+			if (! wp_style_is('feuer-cookie-banner-layout', 'done') && ! wp_style_is('feuer-cookie-banner-layout', 'enqueued')) {
+				$html .= sprintf(
+					'<link rel="stylesheet" id="feuer-cookie-banner-layout-css" href="%s" media="all">' . "\n",
+					esc_url(FEUER_COOKIE_URL . 'assets/css/banner-layout.css?ver=' . FEUER_COOKIE_VERSION)
 				);
 			}
 
@@ -849,11 +1278,18 @@ class Feuer_Cookie_Plugin {
 				$settings['privacy_url']      = esc_url_raw(wp_unslash($_POST['privacy_url'] ?? ''));
 				$settings['imprint_url']      = esc_url_raw(wp_unslash($_POST['imprint_url'] ?? ''));
 				$settings['support_url']      = esc_url_raw(wp_unslash($_POST['support_url'] ?? ''));
-				break;
+				// 2.0.3: Banner-Felder stehen auf demselben Reiter.
+				// no break.
 
 			case 'banner':
 				$settings['consent_template']    = $this->sanitize_template(wp_unslash($_POST['consent_template'] ?? 'feuerwand'));
-				$settings['banner_layout']       = $this->sanitize_banner_layout(wp_unslash($_POST['banner_layout'] ?? 'bottom-right'));
+				$settings['banner_layout']       = $this->sanitize_banner_layout(wp_unslash($_POST['banner_layout'] ?? 'simple-bar'));
+				$settings['banner_display_mode'] = $this->sanitize_banner_display_mode(wp_unslash($_POST['banner_display_mode'] ?? 'overlay'));
+				foreach (array('accept' => 'filled', 'decline' => 'outline', 'settings' => 'neutral') as $fc_button => $fc_default) {
+					$settings[ 'button_style_' . $fc_button ] = $this->sanitize_button_option('style', wp_unslash($_POST[ 'button_style_' . $fc_button ] ?? $fc_default), $fc_default);
+				}
+				$settings['button_shape'] = $this->sanitize_button_option('shape', wp_unslash($_POST['button_shape'] ?? 'square'), 'square');
+				$settings['button_text']  = $this->sanitize_button_option('text', wp_unslash($_POST['button_text'] ?? 'normal'), 'normal');
 				$settings['agreement_title']     = sanitize_text_field(wp_unslash($_POST['agreement_title'] ?? ''));
 				$settings['agreement_text']      = wp_kses_post(wp_unslash($_POST['agreement_text'] ?? ''));
 				$settings['blocked_title']       = sanitize_text_field(wp_unslash($_POST['blocked_title'] ?? ''));
@@ -876,6 +1312,18 @@ class Feuer_Cookie_Plugin {
 				$settings['cookie_name']        = $cookie_name ? $cookie_name : 'feuer_cookie_consent';
 				$settings['consent_event_retention_days'] = max(30, min(1825, (int) ($_POST['consent_event_retention_days'] ?? 365)));
 				$settings['analytics_retention_days'] = max(30, min(365, (int) ($_POST['analytics_retention_days'] ?? 90)));
+				$ip_mode = sanitize_key((string) wp_unslash($_POST['visitor_ip_mode'] ?? 'masked'));
+				if (! in_array($ip_mode, array('none', 'masked', 'full'), true)) { $ip_mode = 'masked'; }
+				// Full IP logging demands an explicit administrative acknowledgement.
+				if ('full' === $ip_mode && empty($_POST['visitor_ip_full_legal_confirm'])) {
+					$ip_mode = 'masked';
+				}
+				if ($ip_mode !== (string) ($previous_settings['visitor_ip_mode'] ?? 'none')) {
+					// Force renewed user choice whenever the scope of IP data collection changes.
+					$settings['consent_revision'] = (string) ($previous_settings['consent_revision'] ?? FEUER_COOKIE_VERSION) . '-ip-' . bin2hex(random_bytes(6));
+				}
+				$settings['visitor_ip_mode'] = $ip_mode;
+
 				$settings['consent_cookie_days'] = max(1, min(3650, (int) ($_POST['consent_cookie_days'] ?? 365)));
 				$settings['overlay_opacity']    = $this->sanitize_overlay_opacity($_POST['overlay_opacity'] ?? 40);
 				$settings['blocking_mode']      = $this->sanitize_blocking_mode(wp_unslash($_POST['blocking_mode'] ?? 'strict'));
@@ -1055,6 +1503,92 @@ class Feuer_Cookie_Plugin {
 	}
 
 	/**
+	 * Manually retry an incomplete schema; reports failure rather than silently claiming success.
+	 */
+	public function handle_repair_schema() {
+		if (! current_user_can('manage_options')) {
+			wp_die(esc_html__('Keine Berechtigung.', 'feuer-cookie'));
+		}
+		check_admin_referer('feuer_cookie_repair_schema');
+		delete_transient('feuer_cookie_schema_retry_wait');
+		$ok = $this->create_tables();
+		wp_safe_redirect(add_query_arg(array('page' => 'feuer-cookie-status', 'feuer_cookie_schema' => $ok ? 'repaired' : 'failed'), admin_url('admin.php')));
+		exit;
+	}
+
+	/**
+	 * Authenticated end-to-end check of WordPress AJAX and database readability.
+	 * Does not fake a page view or alter consent/statistics counters.
+	 */
+	public function handle_diagnostic_ping_ajax() {
+		if (! current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => 'Keine Berechtigung.'), 403);
+		}
+		check_ajax_referer('feuer_cookie_consent', 'nonce');
+		global $wpdb;
+		$exists = $this->table_exists('events');
+		$database_readable = false;
+		$traffic_table_exists = $this->table_exists('traffic');
+		$traffic_database_readable = false;
+		if ($traffic_table_exists) {
+			$traffic_table = $this->table_sql('traffic');
+			$wpdb->last_error = '';
+			$wpdb->get_var("SELECT COUNT(*) FROM {$traffic_table}");
+			$traffic_database_readable = '' === (string) $wpdb->last_error;
+		}
+		$traffic_writeable = false;
+		if ($traffic_database_readable) {
+			$probe_path = '/__feuer_cookie_diagnostic_' . wp_generate_uuid4();
+			$wpdb->last_error = '';
+			$probe = $wpdb->insert($this->tables['traffic'], array(
+				'day' => '1970-01-01', 'request_path' => $probe_path, 'visitor_type' => 'test',
+				'bot_name' => '', 'views' => 1, 'last_seen_at' => current_time('mysql'),
+			), array('%s', '%s', '%s', '%s', '%d', '%s'));
+			$traffic_writeable = false !== $probe;
+			if ($traffic_writeable) {
+				$wpdb->delete($this->tables['traffic'], array('day' => '1970-01-01', 'request_path' => $probe_path, 'visitor_type' => 'test'), array('%s', '%s', '%s'));
+			}
+		}
+		$events_writeable = false;
+		$events_probe_cleanup = true;
+		if ($exists) {
+			$table = $this->table_sql('events');
+			$wpdb->last_error = '';
+			$wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+			$database_readable = '' === (string) $wpdb->last_error;
+			if ($database_readable) {
+				$token = 'fc_probe_' . wp_generate_uuid4();
+				$probe = $wpdb->insert($this->table_name('events'), array(
+					'session_token' => $token,
+					'consent_state' => 'diagnostic',
+					'request_type' => 'fc_probe',
+					'request_url' => '',
+					'request_path' => '/__diagnostic__',
+					'ip_hash' => '',
+					'created_at' => current_time('mysql'),
+				), array('%s', '%s', '%s', '%s', '%s', '%s', '%s'));
+				$events_writeable = false !== $probe;
+				if ($events_writeable) {
+					$events_probe_cleanup = 1 === (int) $wpdb->delete($this->table_name('events'), array('id' => (int) $wpdb->insert_id), array('%d'));
+				}
+			}
+		}
+		wp_send_json_success(array(
+			'ajax' => true,
+			'events_table' => $exists,
+			'db_readable' => $database_readable,
+			'events_writeable' => $events_writeable,
+			'events_probe_cleanup' => $events_probe_cleanup,
+			'schema_error' => (array) get_option('feuer_cookie_schema_last_error', array()),
+			'traffic_table' => $traffic_table_exists,
+			'traffic_readable' => $traffic_database_readable,
+			'traffic_writeable' => $traffic_writeable,
+			'last_page_view' => $exists ? $this->get_last_event_time('page_view') : '',
+			'tested_at' => current_time('mysql'),
+		));
+	}
+
+	/**
 	 * Run local SEO audit and persist the report.
 	 *
 	 * @return void
@@ -1078,6 +1612,20 @@ class Feuer_Cookie_Plugin {
 				admin_url('admin.php')
 			)
 		);
+		exit;
+	}
+
+	/**
+	 * Run only the public homepage HTTP/HTML diagnostic when explicitly triggered by an administrator.
+	 */
+	public function handle_run_technical_audit() {
+		if (! current_user_can('manage_options')) {
+			wp_die(esc_html__('Keine Berechtigung.', 'feuer-cookie'));
+		}
+		check_admin_referer('feuer_cookie_run_technical_audit');
+		$report = $this->seo_audit->check_frontend(home_url('/'));
+		update_option($this->technical_audit_key, $report, false);
+		wp_safe_redirect(admin_url('admin.php?page=feuer-cookie-seo-audit&feuer_cookie_notice=technical_audit_run'));
 		exit;
 	}
 
@@ -1118,7 +1666,7 @@ class Feuer_Cookie_Plugin {
 		header('Content-Disposition: attachment; filename="' . $filename . '"');
 
 		$output = fopen('php://output', 'w');
-		fputcsv($output, array('created_at', 'request_type', 'consent_state', 'request_path', 'page_title', 'referrer_path', 'ip_address', 'device_type', 'browser_name', 'os_name', 'is_robot', 'meta'));
+		fputcsv($output, array('created_at', 'request_type', 'consent_state', 'request_path', 'page_title', 'referrer_path', 'country_code', 'country_name', 'ip_address', 'device_type', 'browser_name', 'os_name', 'is_robot', 'meta'));
 
 		foreach ($events as $event) {
 			fputcsv(
@@ -1130,6 +1678,8 @@ class Feuer_Cookie_Plugin {
 					(string) ($event['request_path'] ?? ''),
 					(string) ($event['page_title'] ?? ''),
 					(string) ($event['referrer_path'] ?? ''),
+					(string) ($event['country_code'] ?? ''),
+					(string) ($event['country_name'] ?? ''),
 					(string) ($event['ip_address'] ?? ''),
 					(string) ($event['device_type'] ?? ''),
 					(string) ($event['browser_name'] ?? ''),
@@ -1159,13 +1709,15 @@ class Feuer_Cookie_Plugin {
 		check_admin_referer('feuer_cookie_export_analytics');
 		$days = isset($_GET['days']) ? absint(wp_unslash($_GET['days'])) : 30;
 		$days = in_array($days, array(7, 30, 90), true) ? $days : 30;
-		$now = current_time('timestamp');
+		$now = time();
 		$since = wp_date('Y-m-d H:i:s', $now - ($days * DAY_IN_SECONDS));
 		$table = $this->table_sql('events');
 		$sections = array(
 			'Tagesverlauf' => "SELECT DATE(created_at) AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND created_at >= %s GROUP BY DATE(created_at) ORDER BY label ASC",
 			'Seiten' => "SELECT request_path AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND created_at >= %s GROUP BY request_path ORDER BY views DESC LIMIT 100",
-			'Herkunftsdomains' => "SELECT referrer_path AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND referrer_path <> '' AND created_at >= %s GROUP BY referrer_path ORDER BY sessions DESC LIMIT 100",
+			'Herkunftskanäle' => "SELECT traffic_channel AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND traffic_channel <> '' AND created_at >= %s GROUP BY traffic_channel ORDER BY sessions DESC LIMIT 100",
+			'Herkunftsquellen' => "SELECT traffic_source AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND traffic_source <> '' AND created_at >= %s GROUP BY traffic_source ORDER BY sessions DESC LIMIT 100",
+			'UTM-Kampagnen' => "SELECT traffic_campaign AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND traffic_campaign <> '' AND created_at >= %s GROUP BY traffic_campaign ORDER BY sessions DESC LIMIT 100",
 			'Geräte' => "SELECT device_type AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND device_type <> '' AND created_at >= %s GROUP BY device_type ORDER BY sessions DESC",
 			'Browser' => "SELECT browser_name AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND browser_name <> '' AND created_at >= %s GROUP BY browser_name ORDER BY sessions DESC",
 			'Betriebssysteme' => "SELECT os_name AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND os_name <> '' AND created_at >= %s GROUP BY os_name ORDER BY sessions DESC",
@@ -1183,6 +1735,7 @@ class Feuer_Cookie_Plugin {
 
 			foreach ((array) $rows as $row) {
 				$label = (string) ($row['label'] ?? '');
+				if ('Herkunftskanäle' === $section) { $label = Feuer_Cookie_Attribution::channel_label($label); }
 
 				if (preg_match('/^[=+\-@\t\r]/', $label)) {
 					$label = "'" . $label;
@@ -1204,29 +1757,50 @@ class Feuer_Cookie_Plugin {
 	public function cleanup_old_logs() {
 		global $wpdb;
 
+		// 2.0.0: Rohdaten vor dem Löschen zu Tagessummen verdichten.
+		do_action('feuer_cookie_before_cleanup');
+
 		$settings       = $this->get_settings();
 		$consent_days   = max(30, (int) ($settings['consent_event_retention_days'] ?? 365));
-		$consent_cutoff = gmdate('Y-m-d H:i:s', time() - (DAY_IN_SECONDS * $consent_days));
+		$consent_cutoff = wp_date('Y-m-d H:i:s', time() - (DAY_IN_SECONDS * $consent_days));
 		$analytics_days = max(30, min(365, (int) ($settings['analytics_retention_days'] ?? 90)));
-		$analytics_cutoff = gmdate('Y-m-d H:i:s', time() - (DAY_IN_SECONDS * $analytics_days));
+		$analytics_cutoff = wp_date('Y-m-d H:i:s', time() - (DAY_IN_SECONDS * $analytics_days));
 		$events_table   = $this->table_sql('events');
 		$daily_stats_table = $this->table_sql('daily_stats');
+		$traffic_table = $this->table_sql('traffic');
 
 		$wpdb->query(
 			$wpdb->prepare(
 				"DELETE FROM {$events_table}
 				WHERE created_at < %s
-					AND request_type IN ('consent_accept_all', 'consent_custom', 'consent_necessary', 'consent_service_allow', 'consent_deleted', 'blocked_ip')",
+					AND request_type IN ('consent_accept_all', 'consent_custom', 'consent_necessary', 'consent_service_allow', 'consent_deleted', 'consent_form', 'blocked_ip')",
 				$consent_cutoff
 			)
 		);
 
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$events_table} WHERE request_type IN ('page_view', 'page_engagement') AND created_at < %s",
+				"DELETE FROM {$events_table} WHERE request_type IN ('page_view', 'page_engagement', 'heartbeat', 'link_click') AND created_at < %s",
 				$analytics_cutoff
 			)
 		);
+
+		// Remove stored analytics IP addresses after seven days even when events are retained longer.
+		$wpdb->query($wpdb->prepare(
+			"UPDATE {$events_table} SET ip_address = '' WHERE request_type = 'page_view' AND ip_address <> '' AND created_at < %s",
+			wp_date('Y-m-d H:i:s', time() - (7 * DAY_IN_SECONDS))
+		));
+
+		// Keep per-click navigation history for at most 14 days; live heartbeats for 1 day.
+		$wpdb->query($wpdb->prepare("DELETE FROM {$events_table} WHERE request_type = 'heartbeat' AND created_at < %s", wp_date('Y-m-d H:i:s', time() - DAY_IN_SECONDS)));
+		$wpdb->query($wpdb->prepare("DELETE FROM {$events_table} WHERE request_type = 'link_click' AND created_at < %s", wp_date('Y-m-d H:i:s', time() - (14 * DAY_IN_SECONDS))));
+
+		$session_days_table = $this->table_sql('session_days');
+		$rate_table = $this->table_sql('rate_buckets');
+		$wpdb->query($wpdb->prepare("DELETE FROM {$session_days_table} WHERE day < %s", wp_date('Y-m-d', time() - (DAY_IN_SECONDS * $analytics_days))));
+		$wpdb->query($wpdb->prepare("DELETE FROM {$rate_table} WHERE expires_at < %s", current_time('mysql')));
+
+		$wpdb->query($wpdb->prepare("DELETE FROM {$traffic_table} WHERE day < %s", wp_date('Y-m-d', time() - (DAY_IN_SECONDS * $analytics_days))));
 
 		$wpdb->query(
 			$wpdb->prepare(
@@ -1252,6 +1826,18 @@ class Feuer_Cookie_Plugin {
 		}
 
 		if ($this->is_robot_request()) {
+			$path = $this->safe_public_tracking_path($this->current_url());
+			// Frontend archive routes are public but have no url_to_postid match.
+			if (! $path && ! is_404() && (is_category() || is_tag() || is_tax() || is_post_type_archive() || is_home())) {
+				$candidate = $this->path_from_url($this->current_url());
+				if ($candidate && strlen($candidate) < 191
+					&& ! preg_match('~/(?:wp-admin|wp-json|account|konto|private|preview)(?:/|$)~i', $candidate)) {
+					$path = $candidate;
+				}
+			}
+			if ($path) {
+				$this->record_aggregate_traffic($path, 'robot', $this->bot_name_with_verification($this->detect_robot_family((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''))));
+			}
 			return;
 		}
 
@@ -1265,35 +1851,535 @@ class Feuer_Cookie_Plugin {
 	}
 
 	/**
-	 * Store a minimal page view only after explicit statistics consent.
-	 * No IP address, full URL, query string or raw user agent is retained.
+	 * Classify known crawler user agents for operational robots reports.
+	 * The label, not the user agent or IP address, is persisted.
+	 */
+	private function detect_robot_family($user_agent) {
+		$ua = strtolower(substr((string) $user_agent, 0, 512));
+		$families = array(
+			'Googlebot' => 'googlebot',
+			'Google InspectionTool' => 'google-inspectiontool',
+			'Google AdsBot' => 'adsbot-google',
+			'Google MediaPartners' => 'mediapartners-google',
+			'Bingbot' => 'bingbot|bingpreview|msnbot',
+			'YandexBot' => 'yandex',
+			'Applebot' => 'applebot',
+			'DuckDuckBot' => 'duckduckbot',
+			'GPTBot' => 'gptbot|chatgpt-user|oai-searchbot',
+			'ClaudeBot' => 'claudebot|claude-user|anthropic-ai',
+			'PerplexityBot' => 'perplexitybot|perplexity-user',
+			'Facebook' => 'facebookexternalhit|facebot',
+			'LinkedIn' => 'linkedinbot',
+			'AhrefsBot' => 'ahrefs',
+			'SemrushBot' => 'semrush',
+		);
+		foreach ($families as $label => $pattern) {
+			if (preg_match('/(?:' . $pattern . ')/i', $ua)) {
+				return $label;
+			}
+		}
+		return 'Andere Bots';
+	}
+
+	/**
+	 * Only public, published WordPress content may be counted. Never retain
+	 * arbitrary dynamic request paths that could contain customer IDs or secrets.
+	 */
+	public function safe_public_tracking_path($url) {
+		$path = $this->path_from_url((string) $url);
+		if (! $path || '/' !== $path[0] || strlen($path) > 190
+			|| preg_match('~/(?:wp-admin|wp-json|wp-login\.php|account|konto|checkout|warenkorb|user|profile|reset-password|private|preview)(?:/|$)~i', $path)
+			|| preg_match('/%2f|%5c|%00/i', $path) || str_contains($path, '..') || str_contains($path, chr(92))) {
+			return '';
+		}
+		$home_path = $this->path_from_url(home_url('/'));
+		if ($path === $home_path || '/' === $path) { return $path; }
+		$post_id = (int) url_to_postid((string) $url);
+		if ($post_id > 0 && 'publish' === get_post_status($post_id)) {
+			$post_type = get_post_type($post_id);
+			if ($post_type && is_post_type_viewable(get_post_type_object($post_type))) { return $path; }
+		}
+		return '';
+	}
+
+	/** Atomic anonymous request budget; never stores visitor identifiers. */
+	private function anonymous_hit_rate_ok($path) {
+		global $wpdb;
+		$table = $this->table_sql('rate_buckets');
+		$minute = (int) floor(time() / 60);
+		$expiry = wp_date('Y-m-d H:i:s', time() + 180);
+		foreach (array('global' => 3000, hash('sha256', $path) => 250) as $scope => $limit) {
+			$key = md5($scope . ':' . $minute);
+			$created = $wpdb->query($wpdb->prepare(
+				"INSERT IGNORE INTO {$table} (bucket_key, hits, expires_at) VALUES (%s, 0, %s)",
+				$key, $expiry
+			));
+			if (false === $created) { return false; }
+			// Atomic condition prevents concurrent requests from exceeding the budget.
+			$incremented = $wpdb->query($wpdb->prepare(
+				"UPDATE {$table} SET hits = hits + 1 WHERE bucket_key = %s AND hits < %d",
+				$key, $limit
+			));
+			if (1 !== $incremented) { return false; }
+		}
+		return true;
+	}
+
+	/**
+	 * Official Google common-crawler IP ranges, updated by WP-Cron only.
+	 * Never perform network/DNS requests in the frontend crawler request path.
+	 */
+	public function refresh_googlebot_ranges() {
+		$url = 'https://developers.google.com/static/crawling/ipranges/common-crawlers.json';
+		$response = wp_remote_get($url, array('timeout' => 8, 'redirection' => 2, 'limit_response_size' => 150000));
+		if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+			return;
+		}
+		$json = json_decode((string) wp_remote_retrieve_body($response), true);
+		if (! is_array($json) || ! isset($json['prefixes']) || ! is_array($json['prefixes'])) { return; }
+		$ranges = array();
+		foreach ($json['prefixes'] as $prefix) {
+			if (! is_array($prefix)) { continue; }
+			$cidr = (string) ($prefix['ipv4Prefix'] ?? $prefix['ipv6Prefix'] ?? '');
+			$parts = explode('/', $cidr, 2);
+			if (2 !== count($parts) || ! filter_var($parts[0], FILTER_VALIDATE_IP)
+				|| ! ctype_digit($parts[1]) || (int) $parts[1] > (str_contains($parts[0], ':') ? 128 : 32)) { continue; }
+			$ranges[] = $cidr;
+			if (count($ranges) >= 2000) { break; }
+		}
+		if (count($ranges) < 30) { return; }
+		update_option('feuer_cookie_googlebot_ranges', array('ranges' => $ranges, 'updated_at' => time()), false);
+	}
+
+	/** Distinguish IP-verified Googlebot from a mere claimed robot User-Agent. */
+	private function bot_name_with_verification($name) {
+		$name = (string) $name;
+		$ua = strtolower((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+		if ('Googlebot' !== $name || ! str_contains($ua, 'googlebot')) {
+			return $name . ' (UA)';
+		}
+		$range_data = (array) get_option('feuer_cookie_googlebot_ranges', array());
+		// Stale cached IP ranges should not be presented as current verification.
+		if ((int) ($range_data['updated_at'] ?? 0) < time() - 3 * DAY_IN_SECONDS) {
+			return 'Googlebot (UA)';
+		}
+		$ip = $this->get_client_ip();
+		if (! filter_var($ip, FILTER_VALIDATE_IP)) { return 'Googlebot (UA)'; }
+		foreach ((array) ($range_data['ranges'] ?? array()) as $cidr) {
+			if ($this->ip_matches_cidr($ip, (string) $cidr)) { return 'Googlebot (verifiziert)'; }
+		}
+		return 'Googlebot (UA)';
+	}
+
+	/**
+	 * Minimal, non-identifying daily event aggregate. No user or device identifier
+	 * is saved; these are page requests, NOT unique visitors or sessions.
+	 */
+	private function record_aggregate_traffic($path, $visitor_type, $bot_name = '') {
+		global $wpdb;
+		if (! $this->table_exists('traffic')) {
+			update_option('feuer_cookie_traffic_last_error', array(
+				'at' => current_time('mysql'), 'message' => 'Tabelle für anonymisierte Zugriffe fehlt.'
+			), false);
+			return false;
+		}
+		$type = 'robot' === $visitor_type ? 'robot' : 'browser';
+		$path = substr(sanitize_text_field((string) $path), 0, 191);
+		// Never persist query parameters or potentially identifying paths.
+		$path = strtok($path, '?#') ?: '/';
+		if ('/' !== $path[0] || preg_match('~^/(?:wp-admin|wp-json|wp-login\.php)(?:/|$)~i', $path)) {
+			return false;
+		}
+		$bot_name = 'robot' === $type ? substr(sanitize_text_field($bot_name), 0, 48) : '';
+		$day = current_time('Y-m-d');
+		$now = current_time('mysql');
+		$table = $this->table_sql('traffic');
+		// A single atomic query avoids concurrent INSERT/UPDATE races.
+		$wpdb->last_error = '';
+		$written = $wpdb->query($wpdb->prepare(
+			"INSERT INTO {$table} (day, request_path, visitor_type, bot_name, views, last_seen_at)
+			VALUES (%s, %s, %s, %s, 1, %s)
+			ON DUPLICATE KEY UPDATE views = views + 1, last_seen_at = VALUES(last_seen_at)",
+			$day, $path, $type, $bot_name, $now
+		));
+		if (false === $written) {
+			update_option('feuer_cookie_traffic_last_error', array(
+				'at' => $now, 'message' => substr((string) $wpdb->last_error, 0, 300)
+			), false);
+			return false;
+		}
+		delete_option('feuer_cookie_traffic_last_error');
+		return true;
+	}
+
+	/**
+	 * Log one anonymous browser page request (no consent state, cookie or token).
+	 * Sent independently of optional session analytics, including on cached pages.
+	 */
+	/**
+	 * Count one anonymous display of the consent banner (no cookie, IP, session or
+	 * path is stored; only a daily total). Basis of the consent funnel report.
 	 *
 	 * @return void
 	 */
-	public function maybe_track_analytics_page_view() {
-		if (! $this->should_handle_frontend_request() || $this->is_admin_bypass_active() || $this->is_robot_request()) {
+	public function handle_banner_view_ajax() {
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+		if (($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $site_host)
+			|| 'cross-site' === (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')) {
+			wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403);
+		}
+		if ($this->is_robot_request() || $this->is_admin_bypass_active() || $this->is_demo_mode_active()) {
+			wp_send_json_success(array('recorded' => false));
+		}
+		if ('configured' === $this->get_consent_state() || ! $this->anonymous_hit_rate_ok('/__feuer_cookie_banner__')) {
+			wp_send_json_success(array('recorded' => false));
+		}
+		global $wpdb;
+		$table = $this->table_sql('daily_stats');
+		$written = $wpdb->query($wpdb->prepare(
+			"INSERT INTO {$table} (day, banner_views) VALUES (%s, 1) ON DUPLICATE KEY UPDATE banner_views = banner_views + 1",
+			current_time('Y-m-d')
+		));
+		wp_send_json_success(array('recorded' => false !== $written));
+	}
+
+	/**
+	 * Show a schema problem on every Feuer-Cookie admin page, not only on Status.
+	 *
+	 * @return void
+	 */
+	/**
+	 * Developer credit in the WordPress admin footer of all Feuer-Cookie pages.
+	 *
+	 * @param string $text Default footer text.
+	 * @return string
+	 */
+	public function filter_admin_footer_text($text) {
+		$page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+		if (0 !== strpos($page, 'feuer-cookie')) {
+			return $text;
+		}
+		return 'Feuer-Cookie ' . esc_html(FEUER_COOKIE_VERSION) . ' · Entwickler: ' . esc_html(FEUER_COOKIE_AUTHOR) . ' · <a href="' . esc_url(FEUER_COOKIE_AUTHOR_URL) . '" target="_blank" rel="noopener">wdmin.com</a>';
+	}
+
+	/**
+	 * Developer and support links in the plugin list.
+	 *
+	 * @param array<int,string> $links Row meta links.
+	 * @param string            $file  Plugin file.
+	 * @return array<int,string>
+	 */
+	public function filter_plugin_row_meta($links, $file) {
+		if (plugin_basename(FEUER_COOKIE_FILE) !== $file) {
+			return $links;
+		}
+		$links[] = 'Entwickler: <a href="' . esc_url(FEUER_COOKIE_AUTHOR_URL) . '" target="_blank" rel="noopener">' . esc_html(FEUER_COOKIE_AUTHOR) . ' · wdmin.com</a>';
+		return $links;
+	}
+
+	public function render_schema_error_notice() {
+		if (! current_user_can('manage_options')) {
 			return;
+		}
+		$page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+		if (0 !== strpos($page, 'feuer-cookie') || 'feuer-cookie-status' === $page) {
+			return;
+		}
+		$error = get_option('feuer_cookie_schema_last_error', array());
+		if (! is_array($error) || empty($error['message'])) {
+			return;
+		}
+		echo '<div class="notice notice-error"><p><strong>Feuer-Cookie:</strong> Die Datenbanktabellen sind unvollständig, Statistik kann fehlen. ' . esc_html((string) $error['message']) . ' <a href="' . esc_url(admin_url('admin.php?page=feuer-cookie-status')) . '">Status öffnen und reparieren</a></p></div>';
+	}
+
+	public function handle_public_hit_ajax() {
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+		if (($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $site_host)
+			|| 'cross-site' === (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')) {
+			wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403);
+		}
+		if ($this->is_robot_request()) {
+			wp_send_json_success(array('recorded' => false, 'reason' => 'robot_request'));
+		}
+		if ($this->is_admin_bypass_active() || $this->is_demo_mode_active()) {
+			wp_send_json_success(array('recorded' => false, 'reason' => 'admin_or_demo'));
+		}
+		$input = wp_unslash($_POST['page_url'] ?? '');
+		$page_url = is_string($input) ? esc_url_raw($input) : '';
+		if (! $page_url || strtolower((string) wp_parse_url($page_url, PHP_URL_HOST)) !== $site_host
+			|| ! in_array(strtolower((string) wp_parse_url($page_url, PHP_URL_SCHEME)), array('https', 'http'), true)) {
+			wp_send_json_error(array('message' => 'Ungültige Seitenadresse.'), 400);
+		}
+		$path = $this->safe_public_tracking_path($page_url);
+		if (! $path) {
+			wp_send_json_success(array('recorded' => false, 'reason' => 'not_public_content'));
+		}
+		if (! $this->anonymous_hit_rate_ok($path)) {
+			wp_send_json_success(array('recorded' => false, 'reason' => 'rate_limited'));
+		}
+		if (! $this->record_aggregate_traffic($path, 'browser')) {
+			wp_send_json_error(array('message' => 'Anonymer Zugriff konnte nicht gespeichert werden.'), 500);
+		}
+		wp_send_json_success(array('recorded' => true));
+	}
+
+	/**
+	 * Aggregate request totals for administrator dashboards (not unique visitors).
+	 */
+	private function get_aggregate_traffic_report($days = 30) {
+		global $wpdb;
+		$empty = array('browser' => 0, 'robot' => 0, 'last_browser' => '-', 'last_robot' => '-', 'bots' => array(), 'pages' => array(), 'available' => false);
+		if (! $this->table_exists('traffic')) {
+			return $empty;
+		}
+		$table = $this->table_sql('traffic');
+		$since = wp_date('Y-m-d', time() - (max(1, (int) $days) - 1) * DAY_IN_SECONDS);
+		$rows = $wpdb->get_results($wpdb->prepare(
+			"SELECT visitor_type, COALESCE(SUM(views),0) AS views, MAX(last_seen_at) AS last_seen FROM {$table} WHERE day >= %s GROUP BY visitor_type", $since
+		), ARRAY_A);
+		$empty['available'] = true;
+		foreach ((array) $rows as $row) {
+			$type = (string) ($row['visitor_type'] ?? '');
+			if ('robot' === $type || 'browser' === $type) {
+				$empty[$type] = (int) $row['views'];
+				$empty['last_' . $type] = (string) ($row['last_seen'] ?? '-');
+			}
+		}
+		$empty['bots'] = $wpdb->get_results($wpdb->prepare(
+			"SELECT bot_name, SUM(views) AS views, MAX(last_seen_at) AS last_seen FROM {$table} WHERE day >= %s AND visitor_type = 'robot' GROUP BY bot_name ORDER BY views DESC LIMIT 20", $since
+		), ARRAY_A);
+		$empty['pages'] = $wpdb->get_results($wpdb->prepare(
+			"SELECT request_path, visitor_type, SUM(views) AS views FROM {$table} WHERE day >= %s GROUP BY request_path, visitor_type ORDER BY views DESC LIMIT 30", $since
+		), ARRAY_A);
+		return $empty;
+	}
+
+	/**
+	 * Display aggregate, privacy-sparing traffic counters separately from consented sessions.
+	 */
+	public function render_aggregate_traffic_panel($days = 30) {
+		$traffic = $this->get_aggregate_traffic_report($days);
+		?>
+		<div class="feuer-cookie-panel">
+			<h2>Seitenabrufe &amp; Suchroboter · <?php echo esc_html((string) $days); ?> Tage</h2>
+			<p>Browser-Aufrufe: <strong><?php echo esc_html(number_format_i18n((int) $traffic['browser'])); ?></strong> · Robot-Aufrufe: <strong><?php echo esc_html(number_format_i18n((int) $traffic['robot'])); ?></strong></p>
+			<p><small>Diese Zähler sind rein aggregiert, ohne Cookies, Besucher-ID, IP-Speicherung oder individuelles Bewegungsprofil. Browser-Aufrufe sind keine eindeutigen Besucher oder Sitzungen. Bots hinter Full-Page-Cache/CDN oder ohne WordPress-Ausführung werden nicht vollständig erfasst.</small></p>
+			<p>Letzter Browser-Aufruf: <strong><?php echo esc_html((string) $traffic['last_browser']); ?></strong> · Letzter Robot-Aufruf: <strong><?php echo esc_html((string) $traffic['last_robot']); ?></strong></p>
+			<?php if (! $traffic['available']) : ?><p><strong>Statistik-Tabelle fehlt:</strong> Plugin-Aktualisierung / Schema prüfen.</p><?php endif; ?>
+			<?php if (! empty($traffic['bots'])) : ?>
+			<table class="widefat striped"><thead><tr><th>Suchroboter (User-Agent-Angabe)</th><th>Abrufe</th><th>Zuletzt</th></tr></thead><tbody>
+			<?php foreach ($traffic['bots'] as $bot) : ?><tr><td><?php echo esc_html((string) $bot['bot_name']); ?></td><td><?php echo esc_html(number_format_i18n((int) $bot['views'])); ?></td><td><?php echo esc_html((string) $bot['last_seen']); ?></td></tr><?php endforeach; ?>
+			</tbody></table>
+			<?php else : ?><p>Noch keine erkannten Robots. Webserver/CDN-Logs prüfen, falls Caching WordPress umgeht.</p><?php endif; ?>
+			<?php if (! empty($traffic['pages'])) : ?>
+			<h3>Meistabgerufene Seiten</h3>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Seite</th><th>Typ</th><th>Abrufe</th></tr></thead><tbody>
+			<?php foreach (array_slice($traffic['pages'], 0, 20) as $page) : ?><tr><td><?php echo esc_html((string) $page['request_path']); ?></td><td><?php echo esc_html('robot' === (string) $page['visitor_type'] ? 'Robot' : 'Browser'); ?></td><td><?php echo esc_html(number_format_i18n((int) $page['views'])); ?></td></tr><?php endforeach; ?>
+			</tbody></table></div>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Supply a fresh public guest nonce if full-page cache has served an expired one.
+	 * This does not grant any consent or tracking permissions.
+	 *
+	 * @return void
+	 */
+	public function handle_fresh_nonce_ajax() {
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+		wp_send_json_success(array('nonce' => wp_create_nonce('feuer_cookie_consent')));
+	}
+
+
+	/** Same-origin browser request with a custom non-simple header. */
+	public function live_request_allowed(): bool {
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			return false;
+		}
+		if ('cross-site' === (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')) { return false; }
+		$host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? (string) wp_unslash($_SERVER['HTTP_ORIGIN']) : '';
+		if ($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $host) { return false; }
+		return true;
+	}
+
+	/** Validate a published public URL, not merely a path that starts with / . */
+	public function live_safe_page(string $url): string {
+		$host = strtolower((string) wp_parse_url($url, PHP_URL_HOST));
+		$scheme = strtolower((string) wp_parse_url($url, PHP_URL_SCHEME));
+		if ($host !== strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST))
+			|| ! in_array($scheme, array('http','https'), true)) { return ''; }
+		return $this->safe_public_tracking_path($url);
+	}
+
+	/** Re-use an existing consented session; never mint an ID for a rejected visitor. */
+	public function live_consented_session(): string {
+		if ($this->is_admin_bypass_active() || $this->is_robot_request() || $this->is_demo_mode_active()
+			|| 'configured' !== $this->get_consent_state()
+			|| ! $this->has_category_consent('statistics')
+			|| ! $this->has_vendor_consent('feuer_cookie_statistics')) { return ''; }
+		$raw = (string) wp_unslash($_COOKIE['feuer_cookie_analytics_session'] ?? '');
+		if (! preg_match('/^[a-f0-9]{64}$/', $raw)) { return ''; }
+		// Keep a genuinely active, consented session alive beyond a 30-minute
+		// page stay; this does not create a token or extend a denied session.
+		if (! headers_sent()) {
+			setcookie('feuer_cookie_analytics_session', $raw, array(
+				'expires' => time() + (30 * MINUTE_IN_SECONDS),
+				'path' => COOKIEPATH ? COOKIEPATH : '/',
+				'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax',
+			));
+		}
+		return hash_hmac('sha256', $raw, wp_salt('auth'));
+	}
+
+	/**
+	 * Remove the optional analytics token when consent is denied or withdrawn.
+	 *
+	 * @return void
+	 */
+	private function clear_analytics_session_cookie() {
+		$cookie_name = 'feuer_cookie_analytics_session';
+		if (! isset($_COOKIE[ $cookie_name ])) {
+			return;
+		}
+		setcookie($cookie_name, '', array(
+			'expires' => time() - HOUR_IN_SECONDS,
+			'path' => COOKIEPATH ? COOKIEPATH : '/',
+			'secure' => is_ssl(),
+			'httponly' => true,
+			'samesite' => 'Lax',
+		));
+		unset($_COOKIE[ $cookie_name ]);
+	}
+
+	/**
+	 * Resolve consent after the page has loaded, bypassing full-page HTML caches.
+	 * Never report a per-visitor choice in cached HTML or set an analytics cookie.
+	 *
+	 * @return void
+	 */
+	public function handle_consent_status_ajax() {
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+		if ($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $site_host) {
+			wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403);
+		}
+		$configured = 'configured' === $this->get_consent_state();
+		$bypass = $this->is_admin_bypass_active() || $this->is_robot_request();
+		$preferences = $configured ? $this->get_saved_preferences() : $this->get_necessary_only_preferences();
+		$statistics_allowed = $configured && ! $bypass && ! $this->is_demo_mode_active()
+			&& ! empty($preferences['categories']['statistics'])
+			&& ! empty($preferences['vendors']['feuer_cookie_statistics']);
+		wp_send_json_success(array(
+			'consentRequired' => ! $configured && ! $bypass,
+			'showSettingsButton' => $configured && ! $bypass,
+			'preferences' => $preferences,
+			'analyticsAllowed' => $statistics_allowed,
+			'gtmConsent' => $this->get_gtm_consent_payload(),
+			'consentId' => $configured ? self::consent_id_from_record($this->get_saved_consent_record()) : '',
+		));
+	}
+
+	/**
+	 * Accept a same-origin, asynchronous page-view event. The endpoint is deliberately
+	 * uncached and never trusts a frontend consent flag; cookies are verified here.
+	 * An X-Feuer-Cookie-Ping header prevents cross-site form/image submissions.
+	 *
+	 * @return void
+	 */
+	public function handle_page_view_ajax() {
+		if (! $this->live_request_allowed()) { wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403); }
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+		if ($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $site_host) {
+			wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403);
+		}
+
+		// Never record a page, visitor token or profile until specifically opted in.
+		if ($this->is_admin_bypass_active() || $this->is_robot_request() || $this->is_demo_mode_active()
+			|| 'configured' !== $this->get_consent_state()
+			|| ! $this->has_category_consent('statistics')
+			|| ! $this->has_vendor_consent('feuer_cookie_statistics')) {
+			$this->clear_analytics_session_cookie();
+			wp_send_json_success(array('recorded' => false, 'reason' => 'consent_required', 'gtmConsent' => $this->get_gtm_consent_payload()));
+		}
+
+		$page_input = wp_unslash($_POST['page_url'] ?? '');
+		$page_url = is_string($page_input) ? esc_url_raw($page_input) : '';
+		$page_host = strtolower((string) wp_parse_url($page_url, PHP_URL_HOST));
+		if (! $page_url || ! $page_host || $page_host !== $site_host) {
+			wp_send_json_error(array('message' => 'Ungültige Seitenadresse.'), 400);
+		}
+
+		$path = $this->live_safe_page($page_url);
+		if (! $path) {
+			wp_send_json_error(array('message' => 'Kein öffentlicher Seitenpfad.'), 400);
+		}
+
+		$referrer_input = wp_unslash($_POST['referrer_host'] ?? '');
+		// Legacy frontend may still supply referrer_url. We extract its host only.
+		if (! $referrer_input && isset($_POST['referrer_url'])) {
+			$referrer_input = (string) wp_parse_url(esc_url_raw(wp_unslash($_POST['referrer_url'])), PHP_URL_HOST);
+		}
+		$referrer = Feuer_Cookie_Attribution::hostname(is_string($referrer_input) ? $referrer_input : '');
+		$campaign_input = array(
+			'source' => wp_unslash($_POST['utm_source'] ?? ''),
+			'medium' => wp_unslash($_POST['utm_medium'] ?? ''),
+			'campaign' => wp_unslash($_POST['utm_campaign'] ?? ''),
+		);
+		if ($this->maybe_track_analytics_page_view($path, $referrer, $campaign_input)) {
+			wp_send_json_success(array('recorded' => true, 'gtmConsent' => $this->get_gtm_consent_payload()));
+		}
+
+		wp_send_json_error(array('message' => 'Statistik konnte nicht gespeichert werden.'), 500);
+	}
+
+	/**
+	 * Persist a pseudonymous page view, only after consent has been verified.
+	 * IP storage is administrator-configurable and consent-gated; never store full URLs, query strings or raw agents.
+	 *
+	 * @param string $request_path Normalized path from a verified same-origin URL.
+	 * @param string $referrer_url Browser-supplied referrer (host only is stored).
+	 * @return bool Whether the database insert succeeded.
+	 */
+	public function maybe_track_analytics_page_view($request_path = '', $referrer_url = '', $campaign_input = array()) {
+		if ($this->is_admin_bypass_active() || $this->is_robot_request()) {
+			return false;
 		}
 
 		$cookie_name = 'feuer_cookie_analytics_session';
 
-		if ('configured' !== $this->get_consent_state() || ! $this->has_category_consent('statistics') || $this->is_demo_mode_active()) {
-			if (isset($_COOKIE[ $cookie_name ])) {
-				setcookie($cookie_name, '', array('expires' => time() - HOUR_IN_SECONDS, 'path' => COOKIEPATH ? COOKIEPATH : '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax'));
-				unset($_COOKIE[ $cookie_name ]);
-			}
-
-			return;
+		if ('configured' !== $this->get_consent_state() || ! $this->has_category_consent('statistics')
+			|| ! $this->has_vendor_consent('feuer_cookie_statistics') || $this->is_demo_mode_active()) {
+			$this->clear_analytics_session_cookie();
+			return false;
 		}
 
-		$path = substr(sanitize_text_field($this->current_path()), 0, 191);
-
-		if (! $path) {
-			return;
+		$path = substr(sanitize_text_field($request_path ? $request_path : $this->current_path()), 0, 191);
+		if (! $path || '/' !== $path[0]) {
+			return false;
 		}
 
 		$visitor_token = sanitize_text_field(wp_unslash($_COOKIE[ $cookie_name ] ?? ''));
-
 		if (! preg_match('/^[a-f0-9]{64}$/', $visitor_token)) {
 			$visitor_token = bin2hex(random_bytes(32));
 		}
@@ -1307,15 +2393,42 @@ class Feuer_Cookie_Plugin {
 
 		$user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])) : '';
 		$profile    = $this->parse_client_profile($user_agent);
-		$referrer   = isset($_SERVER['HTTP_REFERER']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_REFERER'])) : '';
-		$ref_host   = strtolower((string) wp_parse_url($referrer, PHP_URL_HOST));
+		$location   = $this->get_analytics_country_location();
+		$mode = (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked');
+		$raw_ip = $this->get_client_ip();
+		$stored_ip = 'full' === $mode ? (filter_var($raw_ip, FILTER_VALIDATE_IP) ? $raw_ip : '') : ('masked' === $mode ? $this->mask_ip($raw_ip) : '');
 		$site_host  = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
-		$ref_host   = preg_replace('/^www\./', '', $ref_host);
-		$site_host  = preg_replace('/^www\./', '', $site_host);
-		$source     = $ref_host && $ref_host !== $site_host ? substr(sanitize_text_field($ref_host), 0, 191) : '';
+		$ref_host = Feuer_Cookie_Attribution::hostname((string) $referrer_url);
 		$visitor_id = hash_hmac('sha256', $visitor_token, wp_salt('auth'));
-
+		$attribution = Feuer_Cookie_Attribution::classify(
+			is_array($campaign_input) ? ($campaign_input['source'] ?? '') : '',
+			is_array($campaign_input) ? ($campaign_input['medium'] ?? '') : '',
+			is_array($campaign_input) ? ($campaign_input['campaign'] ?? '') : '',
+			$ref_host,
+			$site_host
+		);
+		// First-touch per consented 30-minute session; internal navigation must not
+		// overwrite the original external source or campaign attribution.
 		global $wpdb;
+		$table = $this->table_sql('events');
+		$first_view = $wpdb->get_row($wpdb->prepare(
+			"SELECT traffic_channel, traffic_source, traffic_medium, traffic_campaign, referrer_path
+			FROM {$table} WHERE request_type = 'page_view' AND session_token = %s ORDER BY id ASC LIMIT 1",
+			$visitor_id
+		), ARRAY_A);
+		if (is_array($first_view)) {
+			if (! empty($first_view['traffic_channel'])) {
+				$attribution['channel'] = (string) $first_view['traffic_channel'];
+				$attribution['source'] = (string) $first_view['traffic_source'];
+				$attribution['medium'] = (string) $first_view['traffic_medium'];
+				$attribution['campaign'] = (string) $first_view['traffic_campaign'];
+				$attribution['referrer_host'] = (string) $first_view['referrer_path'];
+			} else {
+				$attribution = Feuer_Cookie_Attribution::classify('', '', '', (string) ($first_view['referrer_path'] ?? ''), $site_host);
+			}
+		}
+		$source = (string) $attribution['referrer_host'];
+
 		$inserted = $wpdb->insert(
 			$this->tables['events'],
 			array(
@@ -1326,13 +2439,17 @@ class Feuer_Cookie_Plugin {
 				'request_path'  => $path,
 				'referrer_url'  => '',
 				'referrer_path' => $source,
+				'traffic_channel' => $attribution['channel'],
+				'traffic_source' => $attribution['source'],
+				'traffic_medium' => $attribution['medium'],
+				'traffic_campaign' => $attribution['campaign'],
 				'page_title'    => '',
-				'ip_address'    => '',
+				'ip_address'    => $stored_ip,
 				'ip_hash'       => '',
 				'user_agent'    => '',
 				'browser_lang'  => '',
-				'country_code'  => '',
-				'country_name'  => '',
+				'country_code'  => $location['country_code'],
+				'country_name'  => $location['country_name'],
 				'city'          => '',
 				'device_type'   => (string) $profile['device_type'],
 				'browser_name'  => (string) $profile['browser_name'],
@@ -1341,95 +2458,226 @@ class Feuer_Cookie_Plugin {
 				'meta_json'     => '',
 				'created_at'    => current_time('mysql'),
 			),
-			array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s')
+			array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s')
 		);
 
-		if (false !== $inserted) {
-			$this->increment_daily_stats('page_view', $visitor_id);
+		if (false === $inserted) {
+			update_option('feuer_cookie_analytics_last_error', array(
+				'at' => current_time('mysql'),
+				'message' => substr((string) $wpdb->last_error, 0, 500),
+			), false);
+			return false;
 		}
+
+		$this->increment_daily_stats('page_view', $visitor_id);
+		if (get_option('feuer_cookie_analytics_last_error', false)) {
+			delete_option('feuer_cookie_analytics_last_error');
+		}
+		return true;
 	}
 
 	/**
-	 * Render the consent banner on frontend pages until a valid decision exists.
+	 * Store active time, for consented visitors only. The browser reports elapsed
+	 * visible time in seconds; no screen dimensions, IPs or full URLs are kept.
+	 *
+	 * @return void
+	 */
+	public function handle_engagement_ajax() {
+		if (! $this->live_request_allowed()) { wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403); }
+		if ('POST' !== ($_SERVER['REQUEST_METHOD'] ?? '') || '1' !== ($_SERVER['HTTP_X_FEUER_COOKIE_PING'] ?? '')) {
+			wp_send_json_error(array('message' => 'Ungültige Anfrage.'), 403);
+		}
+
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		$origin = isset($_SERVER['HTTP_ORIGIN']) ? esc_url_raw(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+		if ($origin && strtolower((string) wp_parse_url($origin, PHP_URL_HOST)) !== $site_host) {
+			wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403);
+		}
+
+		if ($this->is_admin_bypass_active() || $this->is_robot_request() || $this->is_demo_mode_active()
+			|| 'configured' !== $this->get_consent_state()
+			|| ! $this->has_category_consent('statistics')
+			|| ! $this->has_vendor_consent('feuer_cookie_statistics')) {
+			wp_send_json_success(array('recorded' => false));
+		}
+
+		$page_input = wp_unslash($_POST['page_url'] ?? '');
+		$page_url = is_string($page_input) ? esc_url_raw($page_input) : '';
+		if (strtolower((string) wp_parse_url($page_url, PHP_URL_HOST)) !== $site_host) {
+			wp_send_json_error(array('message' => 'Ungültige Seitenadresse.'), 400);
+		}
+		$path = $this->live_safe_page($page_url);
+		if (! $path) {
+			wp_send_json_error(array('message' => 'Kein öffentlicher Seitenpfad.'), 400);
+		}
+
+		$scroll_depth = isset($_POST['scroll_depth']) ? max(0, min(100, (int) $_POST['scroll_depth'])) : 0;
+		$seconds = (int) ($_POST['active_seconds'] ?? 0);
+		if ($seconds < 2 || $seconds > 3600) {
+			wp_send_json_error(array('message' => 'Ungültige Aktivitätsdauer.'), 400);
+		}
+
+		$visitor_token = sanitize_text_field(wp_unslash($_COOKIE['feuer_cookie_analytics_session'] ?? ''));
+		if (! preg_match('/^[a-f0-9]{64}$/', $visitor_token)) {
+			wp_send_json_success(array('recorded' => false));
+		}
+
+		$visitor_id = hash_hmac('sha256', $visitor_token, wp_salt('auth'));
+		$location   = $this->get_analytics_country_location();
+		global $wpdb;
+		$inserted = $wpdb->insert(
+			$this->tables['events'],
+			array(
+				'session_token' => $visitor_id,
+				'consent_state' => 'configured',
+				'request_type'  => 'page_engagement',
+				'request_url'   => '',
+				'request_path'  => $path,
+				'referrer_url'  => '',
+				'referrer_path' => '',
+				'page_title'    => '',
+				'ip_address'    => '',
+				'ip_hash'       => '',
+				'user_agent'    => '',
+				'browser_lang'  => '',
+				'country_code'  => $location['country_code'],
+				'country_name'  => $location['country_name'],
+				'city'          => '',
+				'device_type'   => '',
+				'browser_name'  => '',
+				'os_name'       => '',
+				'is_robot'      => 0,
+				'meta_json'     => wp_json_encode(array('active_seconds' => $seconds, 'scroll_depth' => $scroll_depth)),
+				'created_at'    => current_time('mysql'),
+			),
+			array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s')
+		);
+
+		if (false === $inserted) {
+			update_option('feuer_cookie_analytics_last_error', array(
+				'at' => current_time('mysql'),
+				'message' => substr((string) $wpdb->last_error, 0, 500),
+			), false);
+			wp_send_json_error(array('message' => 'Aktivität konnte nicht gespeichert werden.'), 500);
+		}
+		wp_send_json_success(array('recorded' => true));
+	}
+
+	/**
+	 * Show a focused, two-step consent dialog. Granular switches are displayed
+	 * only after choosing the explicit settings action.
 	 *
 	 * @return void
 	 */
 	public function render_consent_banner() {
+		if (! $this->should_handle_frontend_request()) {
+			return;
+		}
+
 		$settings    = $this->get_settings();
-		$preferences = $this->get_saved_preferences();
-		$layout      = $this->sanitize_banner_layout((string) ($settings['banner_layout'] ?? 'bottom-right'));
+		$preferences = $this->get_necessary_only_preferences();
+		$layout      = $this->sanitize_banner_layout((string) ($settings['banner_layout'] ?? 'simple-bar'));
 		$style       = '--feuer-cookie-overlay-opacity: ' . $this->get_overlay_opacity_css_value((int) ($settings['overlay_opacity'] ?? 40)) . ';';
-
-		if (! $this->should_handle_frontend_request() || $this->is_admin_bypass_active()) {
+		if ('simple-bar' === $layout) {
+			$this->render_simple_banner($settings, $preferences, $style);
 			return;
 		}
-
-		if ($this->is_robot_request()) {
-			return;
-		}
-
-		if ('configured' === $this->get_consent_state()) {
-			return;
-		}
-
 		?>
-		<div class="feuer-cookie-backdrop feuer-cookie-backdrop--<?php echo esc_attr($layout); ?>" style="<?php echo esc_attr($style); ?>" aria-hidden="true"></div>
-		<div class="feuer-cookie-banner feuer-cookie-banner--<?php echo esc_attr($layout); ?>" style="<?php echo esc_attr($style); ?>" data-feuer-cookie-banner>
-			<div class="feuer-cookie-banner__surface card border-0 shadow-lg" role="dialog" aria-modal="true" aria-labelledby="feuer-cookie-banner-title">
-				<div class="card-body p-3 p-md-4">
-					<div class="feuer-cookie-banner__preset-icon" aria-hidden="true">
-						<?php echo $this->get_panel_button_icon_svg('cookie'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					</div>
-					<div class="feuer-cookie-banner__intro">
-						<div class="d-flex flex-wrap align-items-center gap-2">
-							<span class="feuer-cookie-banner__eyebrow badge rounded-pill">Ihre Datenschutzauswahl</span>
-						</div>
-						<h2 id="feuer-cookie-banner-title" class="feuer-cookie-banner__title h5 mb-0"><?php echo esc_html($settings['agreement_title']); ?></h2>
-						<div class="feuer-cookie-banner__summary">
-							<p><?php echo esc_html($this->get_banner_summary_text()); ?></p>
-						</div>
-						<details class="feuer-cookie-banner__details">
-							<summary>Mehr Informationen</summary>
-							<div class="feuer-cookie-banner__text feuer-cookie-richtext small">
-							<?php echo wp_kses_post($settings['agreement_text']); ?>
+		<div class="feuer-cookie-backdrop feuer-cookie-backdrop--<?php echo esc_attr($layout); ?>" style="<?php echo esc_attr($style); ?>" aria-hidden="true" hidden></div>
+		<div class="feuer-cookie-banner feuer-cookie-banner--<?php echo esc_attr($layout); ?> feuer-cookie-banner--simple fc-mode--<?php echo esc_attr((string) $settings['banner_display_mode']); ?>" style="<?php echo esc_attr($style); ?>" data-feuer-cookie-banner data-feuer-cookie-mode="<?php echo esc_attr((string) $settings['banner_display_mode']); ?>" hidden>
+			<div class="feuer-cookie-banner__surface" role="dialog" aria-modal="true" aria-labelledby="feuer-cookie-banner-title" aria-describedby="feuer-cookie-banner-summary">
+				<div class="feuer-cookie-banner__body">
+					<div class="feuer-cookie-banner__intro" data-feuer-cookie-banner-intro>
+						<div class="feuer-cookie-banner__header">
+							<span class="feuer-cookie-banner__mark" aria-hidden="true"><?php echo $this->get_panel_button_icon_svg('cookie'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span>
+							<div>
+								<span class="feuer-cookie-banner__eyebrow">IHRE PRIVATSPHÄRE</span>
+								<h2 id="feuer-cookie-banner-title" class="feuer-cookie-banner__title"><?php echo esc_html($settings['agreement_title']); ?></h2>
 							</div>
-						</details>
-						<div class="feuer-cookie-banner__links small">
-						<?php if (! empty($settings['privacy_url'])) : ?>
-							<a href="<?php echo esc_url($settings['privacy_url']); ?>">Datenschutzerklärung</a>
-						<?php endif; ?>
-						<?php if (! empty($settings['imprint_url'])) : ?>
-							<a href="<?php echo esc_url($settings['imprint_url']); ?>">Impressum</a>
-						<?php endif; ?>
 						</div>
+						<p id="feuer-cookie-banner-summary" class="feuer-cookie-banner__summary">Notwendige Cookies halten die Website in Betrieb. Statistik und externe Inhalte nutzen wir nur mit Ihrer Zustimmung, die Sie jederzeit ändern können.<?php if ('full' === (string) ($settings['visitor_ip_mode'] ?? 'masked')) : ?> Bei Freigabe der Statistik wird Ihre IP-Adresse für höchstens sieben Tage gespeichert.<?php elseif ('masked' === (string) ($settings['visitor_ip_mode'] ?? 'masked')) : ?> Bei Statistik-Freigabe wird Ihre IP-Adresse gekürzt und höchstens sieben Tage gespeichert.<?php endif; ?></p>
 						<?php if ($this->is_demo_mode_active()) : ?>
-							<div class="feuer-cookie-banner__demo-note">
-								<?php echo esc_html__('Demo-Modus aktiv: Das Banner wird bei jedem Seitenaufruf angezeigt und Entscheidungen werden nicht gespeichert.', 'feuer-cookie'); ?>
-							</div>
+							<p class="feuer-cookie-banner__demo-note">Demo-Modus: Ihre Auswahl wird nicht gespeichert.</p>
 						<?php endif; ?>
 					</div>
 
-					<div class="feuer-cookie-banner__actions d-flex flex-wrap gap-2 mt-3">
-						<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary btn btn-outline-secondary btn-sm" data-feuer-cookie-toggle-settings aria-expanded="false">
-							<?php echo esc_html($settings['settings_label']); ?>
-						</button>
-						<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary btn btn-outline-secondary btn-sm" data-feuer-cookie-decision="necessary">
-							<?php echo esc_html($settings['decline_label']); ?>
-						</button>
-						<button type="button" class="feuer-cookie-button feuer-cookie-button--primary btn btn-primary btn-sm" data-feuer-cookie-decision="accept_all">
-							<?php echo esc_html($settings['accept_label']); ?>
-						</button>
+					<div class="feuer-cookie-banner__actions" data-feuer-cookie-banner-actions>
+						<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary <?php echo esc_attr($this->get_button_classes('decline')); ?>" data-feuer-cookie-decision="necessary"><?php echo esc_html($settings['decline_label']); ?></button>
+						<button type="button" class="feuer-cookie-button feuer-cookie-button--primary <?php echo esc_attr($this->get_button_classes('accept')); ?>" data-feuer-cookie-decision="accept_all"><?php echo esc_html($settings['accept_label']); ?></button>
 					</div>
 
-					<div class="feuer-cookie-banner__settings mt-3 pt-3 border-top" data-feuer-cookie-banner-settings hidden>
+					<div class="feuer-cookie-banner__foot" data-feuer-cookie-banner-foot>
+						<button type="button" class="feuer-cookie-banner__settings-link <?php echo esc_attr($this->get_button_classes('settings')); ?>" data-feuer-cookie-toggle-settings aria-controls="feuer-cookie-banner-settings" aria-expanded="false">Einstellungen</button>
+						<div class="feuer-cookie-banner__links">
+							<?php if (! empty($settings['privacy_url'])) : ?><a href="<?php echo esc_url($settings['privacy_url']); ?>">Datenschutz</a><?php endif; ?>
+							<?php if (! empty($settings['imprint_url'])) : ?><a href="<?php echo esc_url($settings['imprint_url']); ?>">Impressum</a><?php endif; ?>
+						</div>
+					</div>
+
+					<div id="feuer-cookie-banner-settings" class="feuer-cookie-banner__settings" data-feuer-cookie-banner-settings hidden>
+						<button type="button" class="feuer-cookie-banner__back" data-feuer-cookie-back>← Zurück</button>
+						<h3 class="feuer-cookie-banner__settings-title">Individuelle Auswahl</h3>
+						<p class="feuer-cookie-banner__settings-help">Wählen Sie aus, welche zusätzlichen Dienste aktiviert werden dürfen.</p>
+						<details class="feuer-cookie-banner__policy-details">
+							<summary>Informationen zur Datenverarbeitung</summary>
+							<div class="feuer-cookie-banner__policy-text"><?php echo wp_kses_post($settings['agreement_text']); ?></div>
+						</details>
 						<?php echo $this->get_consent_matrix_markup($preferences, 'banner'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 					</div>
+					<p class="feuer-cookie-banner__error" data-feuer-cookie-error role="alert" hidden>Die Auswahl konnte nicht gespeichert werden. Bitte erneut versuchen.</p>
 				</div>
 			</div>
 		</div>
 		<?php
 	}
 
+
+	/**
+	 * 2.0.1: Schlichter Banner als Leiste am unteren Rand: kurzer Text, zwei
+	 * gleichwertige Knöpfe und „Einstellungen“ als Textlink. Ohne Symbol,
+	 * Überschrift-Zeile oder Verlauf. Die Datenattribute bleiben dieselben,
+	 * damit frontend.js unverändert funktioniert.
+	 *
+	 * @param array<string,mixed> $settings    Einstellungen.
+	 * @param array<string,bool>  $preferences Nur-notwendig-Auswahl.
+	 * @param string              $style       Inline-Variablen.
+	 * @return void
+	 */
+	private function render_simple_banner($settings, $preferences, $style) {
+		$privacy = (string) ($settings['privacy_url'] ?? '');
+		$imprint = (string) ($settings['imprint_url'] ?? '');
+		$mode    = (string) ($settings['banner_display_mode'] ?? 'overlay');
+		?>
+		<div class="feuer-cookie-backdrop feuer-cookie-backdrop--simple-bar" style="<?php echo esc_attr($style); ?>" aria-hidden="true" hidden></div>
+		<div class="feuer-cookie-banner feuer-cookie-banner--simple-bar fc-sbar fc-mode--<?php echo esc_attr($mode); ?>" style="<?php echo esc_attr($style); ?>" data-feuer-cookie-banner data-feuer-cookie-mode="<?php echo esc_attr($mode); ?>" hidden>
+			<div class="fc-sbar__surface" role="<?php echo 'docked' === $mode ? 'region' : 'dialog'; ?>"<?php echo 'docked' === $mode ? '' : ' aria-modal="true"'; ?> aria-labelledby="feuer-cookie-banner-title" aria-describedby="feuer-cookie-banner-summary">
+				<div class="fc-sbar__inner feuer-cookie-banner__body">
+					<div class="fc-sbar__text" data-feuer-cookie-banner-intro>
+						<h2 id="feuer-cookie-banner-title" class="fc-sbar__title"><?php echo esc_html($settings['agreement_title']); ?></h2>
+						<p id="feuer-cookie-banner-summary">Wir verwenden Cookies, damit diese Website funktioniert. Wenn Sie auf „<?php echo esc_html($settings['accept_label']); ?>“ klicken, erlauben Sie zusätzlich Statistik und externe Inhalte wie Karten oder Videos. Ihre Auswahl können Sie jederzeit ändern.<?php if ('' !== $privacy) : ?> <a href="<?php echo esc_url($privacy); ?>">Datenschutz</a><?php endif; ?><?php if ('' !== $imprint) : ?> <span aria-hidden="true">·</span> <a href="<?php echo esc_url($imprint); ?>">Impressum</a><?php endif; ?></p>
+						<?php if ($this->is_demo_mode_active()) : ?>
+							<p class="fc-sbar__demo">Demo-Modus: Ihre Auswahl wird nicht gespeichert.</p>
+						<?php endif; ?>
+					</div>
+					<div class="fc-sbar__side">
+						<div class="fc-sbar__foot" data-feuer-cookie-banner-foot>
+							<button type="button" class="fc-sbar__link <?php echo esc_attr($this->get_button_classes('settings')); ?>" data-feuer-cookie-toggle-settings aria-controls="feuer-cookie-banner-settings" aria-expanded="false">Einstellungen</button>
+						</div>
+						<div class="fc-sbar__actions" data-feuer-cookie-banner-actions>
+							<button type="button" class="fc-sbar__button <?php echo esc_attr($this->get_button_classes('decline')); ?>" data-feuer-cookie-decision="necessary"><?php echo esc_html($settings['decline_label']); ?></button>
+							<button type="button" class="fc-sbar__button <?php echo esc_attr($this->get_button_classes('accept')); ?>" data-feuer-cookie-decision="accept_all"><?php echo esc_html($settings['accept_label']); ?></button>
+						</div>
+					</div>
+					<div id="feuer-cookie-banner-settings" class="feuer-cookie-banner__settings" data-feuer-cookie-banner-settings hidden>
+						<button type="button" class="feuer-cookie-banner__back" data-feuer-cookie-back>← Zurück</button>
+						<?php echo $this->get_consent_matrix_markup($preferences, 'banner'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					</div>
+					<p class="fc-sbar__error" data-feuer-cookie-error role="alert" hidden>Die Auswahl konnte nicht gespeichert werden. Bitte erneut versuchen.</p>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
 
 	/**
 	 * Render the floating reopen button.
@@ -1447,7 +2695,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function get_reopen_button_markup() {
 		$settings      = $this->get_settings();
-		$preferences   = $this->get_saved_preferences();
+		$preferences   = $this->get_necessary_only_preferences();
 		$button_shape  = $this->sanitize_panel_button_shape((string) ($settings['panel_button_shape'] ?? 'circle'));
 		$button_color  = $this->sanitize_panel_button_color((string) ($settings['panel_button_color'] ?? 'ocean'));
 		$button_icon   = $this->sanitize_panel_button_icon((string) ($settings['panel_button_icon'] ?? 'cookie'));
@@ -1455,21 +2703,14 @@ class Feuer_Cookie_Plugin {
 		$panel_id      = function_exists('wp_unique_id') ? wp_unique_id('feuer-cookie-reopen-panel-') : 'feuer-cookie-reopen-panel';
 		$panel_title_id = $panel_id . '-title';
 
-		if (! $this->should_handle_frontend_request() || $this->is_admin_bypass_active()) {
+		if (! $this->should_handle_frontend_request()) {
 			return '';
 		}
 
-		if ($this->is_robot_request()) {
-			return '';
-		}
-
-		if ('configured' !== $this->get_consent_state()) {
-			return '';
-		}
-
+		// Visibility is resolved by uncached AJAX, never from cacheable HTML.
 		ob_start();
 		?>
-		<div class="feuer-cookie-reopen feuer-cookie-reopen--<?php echo esc_attr($button_position); ?>" data-feuer-cookie-panel data-feuer-cookie-panel-shape="<?php echo esc_attr($button_shape); ?>" data-feuer-cookie-panel-color="<?php echo esc_attr($button_color); ?>" data-feuer-cookie-panel-icon="<?php echo esc_attr($button_icon); ?>">
+		<div hidden class="feuer-cookie-reopen feuer-cookie-reopen--<?php echo esc_attr($button_position); ?>" data-feuer-cookie-panel data-feuer-cookie-panel-shape="<?php echo esc_attr($button_shape); ?>" data-feuer-cookie-panel-color="<?php echo esc_attr($button_color); ?>" data-feuer-cookie-panel-icon="<?php echo esc_attr($button_icon); ?>">
 			<button
 				type="button"
 				class="feuer-cookie-reopen__button feuer-cookie-reopen__button--<?php echo esc_attr($button_shape); ?> btn btn-primary btn-sm"
@@ -1482,15 +2723,34 @@ class Feuer_Cookie_Plugin {
 				<span class="feuer-cookie-sr-only"><?php echo esc_html($settings['reopen_label']); ?></span>
 				<?php echo $this->get_panel_button_icon_svg($button_icon); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 			</button>
-			<div id="<?php echo esc_attr($panel_id); ?>" class="feuer-cookie-reopen__panel card border-0 shadow-lg" role="dialog" aria-modal="true" aria-labelledby="<?php echo esc_attr($panel_title_id); ?>" hidden>
+			<span class="feuer-cookie-reopen__tip" aria-hidden="true"><?php echo esc_html($settings['reopen_label']); ?></span>
+			<div id="<?php echo esc_attr($panel_id); ?>" class="feuer-cookie-reopen__panel feuer-cookie-ui-v2" role="dialog" aria-modal="true" aria-labelledby="<?php echo esc_attr($panel_title_id); ?>" aria-describedby="<?php echo esc_attr($panel_id . '-description'); ?>" hidden>
 				<div class="feuer-cookie-reopen__header">
-					<h2 id="<?php echo esc_attr($panel_title_id); ?>" class="feuer-cookie-reopen__title"><?php echo esc_html__('Cookie-Einstellungen', 'feuer-cookie'); ?></h2>
+					<div class="feuer-cookie-ui-v2__heading">
+						<h2 id="<?php echo esc_attr($panel_title_id); ?>" class="feuer-cookie-reopen__title"><?php echo esc_html__('Cookie-Einstellungen', 'feuer-cookie'); ?></h2>
+						<p id="<?php echo esc_attr($panel_id . '-description'); ?>" class="feuer-cookie-reopen__description">Wählen Sie aus, welche zusätzlichen Dienste Sie zulassen möchten.</p>
+					</div>
 					<button type="button" class="feuer-cookie-reopen__close" data-feuer-cookie-close aria-label="<?php echo esc_attr__('Einstellungen schließen', 'feuer-cookie'); ?>">
 						<span aria-hidden="true">&times;</span>
 					</button>
 				</div>
-				<p class="feuer-cookie-reopen__description"><?php echo esc_html__('Sie können Ihre Auswahl jederzeit ändern.', 'feuer-cookie'); ?></p>
-				<?php echo $this->get_consent_matrix_markup($preferences, 'panel'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+				<div class="feuer-cookie-ui-v2__scroll" data-feuer-cookie-scroll>
+					<?php echo $this->get_consent_matrix_markup($preferences, 'panel'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<div class="feuer-cookie-ui-v2__links">
+						<?php if (! empty($settings['privacy_url'])) : ?><a href="<?php echo esc_url($settings['privacy_url']); ?>">Datenschutz</a><?php endif; ?>
+						<?php if (! empty($settings['imprint_url'])) : ?><a href="<?php echo esc_url($settings['imprint_url']); ?>">Impressum</a><?php endif; ?>
+					</div>
+					<p class="feuer-cookie-ui-v2__consent-id" data-feuer-cookie-consent-id hidden>Ihre Consent-ID: <code></code></p>
+				</div>
+				<div class="feuer-cookie-ui-v2__footer">
+					<p class="feuer-cookie-ui-v2__error" data-feuer-cookie-error role="alert" hidden>Die Auswahl konnte nicht gespeichert werden.</p>
+					<div class="feuer-cookie-ui-v2__actions-row">
+						<button type="button" class="feuer-cookie-button feuer-cookie-ui-v2__action feuer-cookie-ui-v2__action--outline <?php echo esc_attr($this->get_button_classes('decline')); ?>" data-feuer-cookie-decision="necessary"><?php echo esc_html($settings['decline_label']); ?></button>
+						<button type="button" class="feuer-cookie-button feuer-cookie-ui-v2__action feuer-cookie-ui-v2__action--outline <?php echo esc_attr($this->get_button_classes('accept')); ?>" data-feuer-cookie-decision="accept_all"><?php echo esc_html($settings['accept_label']); ?></button>
+					</div>
+					<button type="button" class="feuer-cookie-button feuer-cookie-ui-v2__action feuer-cookie-ui-v2__action--save <?php echo esc_attr($this->get_button_classes('save')); ?>" data-feuer-cookie-decision="save_selection"><?php echo esc_html($settings['save_label']); ?></button>
+					<button type="button" class="feuer-cookie-ui-v2__delete" data-feuer-cookie-decision="delete_consent"><?php echo esc_html($settings['delete_label']); ?></button>
+				</div>
 			</div>
 		</div>
 		<?php
@@ -1516,7 +2776,7 @@ class Feuer_Cookie_Plugin {
 				return '<svg class="feuer-cookie-reopen__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19.5h16v1.8H2.5V4H4v15.5Zm3.1-3.2 3.7-4.2 3.1 2.5 4.8-6 .3 3 1.9-.2-.7-5.9-5.7.8.3 1.8 2.4-.3-3.8 4.8-3.1-2.5-5 5.6 1.8 1.6Z" fill="currentColor"/></svg>';
 			case 'cookie':
 			default:
-				return '<svg class="feuer-cookie-reopen__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5c-2.4 0-4.3 1-5.5 2.8-1.8.1-3.2 1.6-3.2 3.4 0 1 .4 1.9 1 2.5-.6.9-.9 1.9-.9 3 0 1.8.9 3.4 2.4 4.3.4 1.8 2 3 3.9 3 .9 0 1.8-.3 2.5-.8.7.5 1.5.8 2.5.8 1.9 0 3.5-1.2 3.9-3 1.4-.9 2.4-2.5 2.4-4.3 0-1.1-.3-2.1-.9-3 .7-.6 1-1.5 1-2.5 0-1.8-1.4-3.3-3.2-3.4C16.3 3.5 14.4 2.5 12 2.5Zm0 2.3c1.5 0 2.6.6 3.3 1.8l.6.9 1.1-.1h.1c.8 0 1.4.6 1.4 1.4 0 .5-.3 1-.7 1.2l-1.3.8.9 1.2c.4.5.6 1.2.6 1.8 0 1-.6 2-1.6 2.5l-.8.4-.1.9c-.1.9-.8 1.5-1.7 1.5-.6 0-1.1-.2-1.5-.7L12 18l-.9.8c-.4.4-.9.7-1.5.7-.9 0-1.6-.6-1.7-1.5l-.1-.9-.8-.4c-1-.6-1.6-1.5-1.6-2.5 0-.7.2-1.3.6-1.8l.9-1.2-1.3-.8c-.5-.3-.7-.7-.7-1.2 0-.8.6-1.4 1.4-1.4h.1l1.1.1.6-.9c.7-1.2 1.8-1.8 3.3-1.8Zm-2 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm4 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-2 4c-1.1 0-2 .9-2 2h4c0-1.1-.9-2-2-2Z" fill="currentColor"/></svg>';
+				return '<svg class="feuer-cookie-reopen__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Zm0 2.07a6 6 0 0 0 5.2 5.24 6 6 0 0 0 2.73 3.4A8 8 0 1 1 12 4.07Z"/><circle fill="currentColor" cx="8.5" cy="10.5" r="1.5"/><circle fill="currentColor" cx="10.5" cy="15.5" r="1.5"/><circle fill="currentColor" cx="15.5" cy="15" r="1.2"/></svg>';
 		}
 	}
 
@@ -1535,9 +2795,13 @@ class Feuer_Cookie_Plugin {
 		$categories     = $this->get_category_definitions();
 		$services       = $this->get_visible_vendor_definitions();
 		$category_map   = array();
-		$category_text  = 'panel' === $context
-			? 'Sie können Ihre Auswahl jederzeit ändern. Bereits freigegebene Dienste lassen sich hier wieder deaktivieren.'
-			: 'Treffen Sie Ihre Auswahl granular nach Kategorie und Dienst. Alle nicht erforderlichen Dienste bleiben standardmäßig deaktiviert.';
+		$panel_summaries = array(
+			'necessary' => 'Für den Betrieb und die Sicherheit der Website.',
+			'statistics' => 'Freiwillige Analyse der Website-Nutzung.',
+			'external_media' => 'Videos und Inhalte externer Anbieter.',
+			'maps' => 'Interaktive Karten und Kartendienste.',
+			'marketing' => 'Optionale Marketing- und Trackingdienste.',
+		);
 
 		foreach ($services as $slug => $service) {
 			$category = (string) ($service['category'] ?? 'external_media');
@@ -1552,12 +2816,6 @@ class Feuer_Cookie_Plugin {
 		ob_start();
 		?>
 		<div class="feuer-cookie-consent feuer-cookie-consent--<?php echo esc_attr($context); ?>" data-feuer-cookie-consent>
-			<?php if ('banner' !== $context) : ?>
-				<div class="feuer-cookie-consent__intro">
-					<p><?php echo esc_html($category_text); ?></p>
-					<p>Technisch erforderliche Verarbeitungen bleiben aktiv, damit Ihre Auswahl gespeichert, die Website sicher ausgeliefert und missbräuchliche Zugriffe abgewehrt werden können.</p>
-				</div>
-			<?php endif; ?>
 
 			<div class="feuer-cookie-consent__groups">
 				<?php foreach ($categories as $category_slug => $category) : ?>
@@ -1583,24 +2841,26 @@ class Feuer_Cookie_Plugin {
 								>
 								<span class="feuer-cookie-consent__toggle-copy">
 									<strong><?php echo esc_html($category['label']); ?></strong>
-									<span><?php echo esc_html($category['description']); ?></span>
+									<span><?php echo esc_html('panel' === $context ? ($panel_summaries[ $category_slug ] ?? $category['description']) : $category['description']); ?></span>
 								</span>
 							</label>
 							<div class="feuer-cookie-consent__group-actions">
-								<span class="feuer-cookie-consent__badge<?php echo $is_required ? ' is-required' : ''; ?>">
-									<?php echo $is_required ? esc_html__('Immer aktiv', 'feuer-cookie') : esc_html__('Optional', 'feuer-cookie'); ?>
-								</span>
+								<?php if ($is_required || 'banner' === $context) : ?>
+									<span class="feuer-cookie-consent__badge<?php echo $is_required ? ' is-required' : ''; ?>">
+										<?php echo $is_required ? esc_html__('Immer aktiv', 'feuer-cookie') : esc_html__('Optional', 'feuer-cookie'); ?>
+									</span>
+								<?php endif; ?>
 								<?php if ($service_count > 0) : ?>
 									<button
 										type="button"
 										class="feuer-cookie-consent__group-toggle btn btn-outline-secondary btn-sm"
 										data-feuer-cookie-category-toggle="<?php echo esc_attr($category_slug); ?>"
-										data-feuer-cookie-label-closed="<?php echo esc_attr(sprintf(__('Dienste anzeigen (%d)', 'feuer-cookie'), $service_count)); ?>"
+										data-feuer-cookie-label-closed="<?php echo esc_attr(('panel' === $context ? sprintf(1 === (int) $service_count ? '%d Dienst anzeigen' : '%d Dienste anzeigen', $service_count) : sprintf(__('Dienste anzeigen (%d)', 'feuer-cookie'), $service_count))); ?>"
 										data-feuer-cookie-label-open="<?php echo esc_attr__('Dienste ausblenden', 'feuer-cookie'); ?>"
 										aria-expanded="false"
 										aria-controls="<?php echo esc_attr($details_id); ?>"
 									>
-										<?php echo esc_html(sprintf(__('Dienste anzeigen (%d)', 'feuer-cookie'), $service_count)); ?>
+										<?php echo esc_html(('panel' === $context ? sprintf(1 === (int) $service_count ? '%d Dienst anzeigen' : '%d Dienste anzeigen', $service_count) : sprintf(__('Dienste anzeigen (%d)', 'feuer-cookie'), $service_count))); ?>
 									</button>
 								<?php endif; ?>
 							</div>
@@ -1644,25 +2904,11 @@ class Feuer_Cookie_Plugin {
 				<?php endforeach; ?>
 			</div>
 
-			<?php if ('banner' !== $context) : ?>
-				<div class="feuer-cookie-consent__legal">
-					<p><strong>Ihre Kontrolle:</strong> Karten, externe Medien und Marketing werden nur fuer die von Ihnen ausgewaehlten Dienste freigeschaltet.</p>
-					<p><strong>Widerruf:</strong> Ihre Auswahl kann jederzeit ueber das Cookie-Symbol angepasst oder widerrufen werden.</p>
+			<?php if ('banner' === $context) : ?>
+				<div class="feuer-cookie-actions feuer-cookie-actions--consent">
+					<button type="button" class="feuer-cookie-button feuer-cookie-button--primary" data-feuer-cookie-decision="save_selection"><?php echo esc_html($settings['save_label']); ?></button>
 				</div>
 			<?php endif; ?>
-
-			<div class="feuer-cookie-actions feuer-cookie-actions--consent">
-				<?php if ('banner' !== $context) : ?>
-					<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary" data-feuer-cookie-decision="necessary"><?php echo esc_html($settings['decline_label']); ?></button>
-				<?php endif; ?>
-				<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary" data-feuer-cookie-decision="save_selection"><?php echo esc_html($settings['save_label']); ?></button>
-				<?php if ('panel' === $context) : ?>
-					<button type="button" class="feuer-cookie-button feuer-cookie-button--secondary" data-feuer-cookie-decision="delete_consent"><?php echo esc_html($settings['delete_label']); ?></button>
-				<?php endif; ?>
-				<?php if ('banner' !== $context) : ?>
-					<button type="button" class="feuer-cookie-button feuer-cookie-button--primary" data-feuer-cookie-decision="accept_all"><?php echo esc_html($settings['accept_label']); ?></button>
-				<?php endif; ?>
-			</div>
 
 		</div>
 		<?php
@@ -1676,6 +2922,7 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function handle_consent_ajax() {
+		if (! $this->live_request_allowed()) { wp_send_json_error(array('message' => 'Unzulässiger Ursprung.'), 403); }
 		check_ajax_referer('feuer_cookie_consent', 'nonce');
 
 		$decision    = sanitize_key(wp_unslash($_POST['decision'] ?? ''));
@@ -1691,7 +2938,7 @@ class Feuer_Cookie_Plugin {
 		$privacy_acknowledged = 'delete_consent' !== $decision;
 
 		if ('delete_consent' === $decision) {
-			$this->log_event('consent_deleted', 'unknown', array('deleted_at' => current_time('mysql')));
+			$this->log_event('consent_deleted', 'unknown', array('deleted_at' => current_time('mysql')), $this->consent_page_context($current_url));
 			$this->clear_consent_storage(true);
 
 			wp_send_json_success(
@@ -1751,7 +2998,10 @@ class Feuer_Cookie_Plugin {
 		}
 
 		$this->store_consent_record($record);
-		$this->log_event($event_type, 'configured', $record);
+		if (empty($preferences['vendors']['feuer_cookie_statistics'])) {
+			$this->clear_analytics_session_cookie();
+		}
+		$this->log_event($event_type, 'configured', $record, $this->consent_page_context($current_url));
 		$redirect = $this->sanitize_redirect_url($current_url, home_url('/'));
 
 		wp_send_json_success(
@@ -1960,7 +3210,7 @@ class Feuer_Cookie_Plugin {
 		return $this->render_service_placeholder(
 			$service_id,
 			array(
-				'message'    => 'Dieser Bereich verwendet datenschutzrelevante Inhalte und bleibt unscharf, bis Sie den entsprechenden Dienst ausdruecklich freigeben.',
+				'message'    => 'Dieser Bereich verwendet datenschutzrelevante Inhalte und bleibt unscharf, bis Sie den entsprechenden Dienst ausdrücklich freigeben.',
 				'min_height' => $this->extract_embed_height_from_markup((string) ($matches[0] ?? '')),
 			)
 		);
@@ -2163,10 +3413,16 @@ class Feuer_Cookie_Plugin {
 	public function get_settings() {
 		$settings = wp_parse_args((array) get_option($this->settings_key, array()), $this->get_default_settings());
 		$settings['banner_layout'] = $this->sanitize_banner_layout((string) $settings['banner_layout']);
+		$settings['banner_display_mode'] = $this->sanitize_banner_display_mode((string) ($settings['banner_display_mode'] ?? 'overlay'));
+		// 2.0.4: Kein Link zur Entwicklerseite für Besucher (früherer Standardwert).
+		if ('' !== (string) ($settings['support_url'] ?? '') && untrailingslashit((string) $settings['support_url']) === untrailingslashit(FEUER_COOKIE_HOME_URL)) {
+			$settings['support_url'] = '';
+		}
 		$delete_label = (string) ($settings['delete_label'] ?? '');
 
-		if ('Einwilligung loeschen' !== $delete_label && false !== strpos($delete_label, 'Einwilligung l') && false !== strpos($delete_label, 'schen')) {
-			$settings['delete_label'] = 'Einwilligung loeschen';
+		// Older versions saved an ASCII transliteration or a broken encoding.
+		if (false !== strpos($delete_label, 'Einwilligung l') && false !== strpos($delete_label, 'schen')) {
+			$settings['delete_label'] = 'Einwilligung löschen';
 		}
 
 		$settings['show_reopen_button'] = 1;
@@ -2185,7 +3441,13 @@ class Feuer_Cookie_Plugin {
 			'logo_url'            => '',
 			'consent_revision'    => FEUER_COOKIE_VERSION,
 			'consent_template'    => 'feuerwand',
-			'banner_layout'       => 'bottom-right',
+			'banner_layout'       => 'simple-bar',
+			'banner_display_mode' => 'overlay',
+			'button_style_accept'   => 'filled',
+			'button_style_decline'  => 'outline',
+			'button_style_settings' => 'neutral',
+			'button_shape'          => 'square',
+			'button_text'           => 'normal',
 			'agreement_title'     => 'Datenschutz-Einstellungen',
 			'agreement_text'      => $this->default_agreement_text(),
 			'blocked_title'       => 'Zugriff gesperrt',
@@ -2200,13 +3462,14 @@ class Feuer_Cookie_Plugin {
 			'panel_button_icon'   => 'cookie',
 			'panel_button_position' => 'bottom-right',
 			'service_allow_label' => 'Diesen Dienst erlauben',
-			'delete_label'        => 'Einwilligung loeschen',
+			'delete_label'        => 'Einwilligung löschen',
 			'privacy_url'         => home_url('/datenschutz/'),
 			'imprint_url'         => home_url('/impressum/'),
-			'support_url'         => FEUER_COOKIE_HOME_URL,
+			'support_url'         => '',
 			'cookie_name'         => 'feuer_cookie_consent',
 			'consent_event_retention_days' => 365,
 			'analytics_retention_days' => 90,
+			'visitor_ip_mode' => 'masked',
 			'consent_cookie_days' => 365,
 			'overlay_opacity'     => 40,
 			'blocking_mode'       => 'strict',
@@ -2225,12 +3488,13 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function get_banner_layout_options() {
 		return array(
-			'bottom-right'         => 'Unten rechts',
+			'simple-bar'           => 'Schlichte Leiste unten (empfohlen)',
+			'bottom-right'         => 'Unten rechts (kompakt, veraltet)',
 			'bottom-center'        => 'Unten mittig',
 			'top-center'           => 'Oben mittig',
-			'center-modal'         => 'Zentriertes Modal',
+			'center-modal'         => 'Mittig',
 			'top-bar'              => 'Obere Leiste',
-			'bottom-bar'           => 'Untere Leiste',
+			'bottom-bar'           => 'Breite Leiste am unteren Bildschirmrand',
 			'bottom-left-compact'  => 'Kompakt unten links',
 			'bottom-right-compact' => 'Kompakt unten rechts',
 			'side-left'            => 'Seitlich links',
@@ -2267,7 +3531,7 @@ class Feuer_Cookie_Plugin {
 		return array(
 			'ocean'    => 'Blau',
 			'amber'    => 'Bernstein',
-			'forest'   => 'Gruen',
+			'forest'   => 'Grün',
 			'berry'    => 'Beere',
 			'graphite' => 'Graphit',
 			'violet'   => 'Violett',
@@ -2358,11 +3622,11 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function get_settings_tabs() {
 		return array(
-			'general'  => 'Marke & Links',
-			'banner'   => 'Banner & Button',
-			'services' => 'Kategorien & Dienste',
-			'privacy'  => 'Speicherung & Betrieb',
-			'export'   => 'Revision & Export',
+			// 2.0.3: drei statt fünf Reiter. Die alten Adressen „banner“ und
+			// „export“ führen auf „general“ bzw. „privacy“ (siehe sanitize_settings_tab).
+			'general'  => 'Banner & Texte',
+			'services' => 'Dienste',
+			'privacy'  => 'Datenschutz & Betrieb',
 		);
 	}
 
@@ -2375,6 +3639,10 @@ class Feuer_Cookie_Plugin {
 	private function sanitize_settings_tab($tab) {
 		$tab  = sanitize_key((string) $tab);
 		$tabs = $this->get_settings_tabs();
+		$old  = array('banner' => 'general', 'export' => 'privacy');
+		if (isset($old[ $tab ])) {
+			$tab = $old[ $tab ];
+		}
 
 		return isset($tabs[ $tab ]) ? $tab : 'general';
 	}
@@ -2461,7 +3729,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return array<string,array<string,mixed>>
 	 */
-	private function get_category_definitions() {
+	public function get_category_definitions() {
 		return array(
 			'necessary'      => array(
 				'label'       => 'Notwendig',
@@ -2470,7 +3738,7 @@ class Feuer_Cookie_Plugin {
 			),
 			'statistics'     => array(
 				'label'       => 'Statistik',
-				'description' => 'Anonyme Reichweitenmessung dieser Website und optionale externe Statistikdienste.',
+				'description' => 'Freiwillige, pseudonymisierte Nutzungsstatistik: besuchte Seiten, aktive Zeit, Linkklicks und Herkunft; externe Dienste nur nach Freigabe.',
 				'required'    => false,
 			),
 			'external_media' => array(
@@ -2522,8 +3790,8 @@ class Feuer_Cookie_Plugin {
 				'label'        => 'Feuer-Cookie Statistik',
 				'category'     => 'statistics',
 				'provider'     => get_bloginfo('name'),
-				'purpose'      => 'Pseudonymisierte Reichweitenmessung innerhalb dieser Website.',
-				'description'  => 'Erfasst Seitenpfade, externe Herkunftsdomains sowie grobe Geräte- und Browsergruppen. Nur nach Ihrer ausdrücklichen Freigabe; IP-Adressen, vollständige URLs und rohe Browser-Kennungen werden nicht gespeichert. Ein zufälliges Sitzungs-Cookie läuft nach 30 Minuten Inaktivität ab.',
+				'purpose'      => 'Einwilligungsbasierte Statistik: Seitenaufrufe, aktive Nutzungszeit, interne/externe Linkklicks, Einstiegsseiten und Traffic-Quellen.',
+				'description'  => 'Erfasst öffentliche Seitenpfade, interne/externe Link-Klicks, aktive Zeit, Herkunftskanal und Geräte-/Browsergruppen. Nur nach ausdrücklicher Statistik-Einwilligung. IP-Speicherung: ' . (('full' === (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked')) ? 'vollständige IP für höchstens 7 Tage' : (('masked' === (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked')) ? 'gekürzte IP für höchstens 7 Tage' : 'keine IP')) . '. Keine vollständigen URLs, Suchparameter oder Formulareingaben. Das Sitzungs-Cookie läuft nach 30 Minuten Inaktivität ab.',
 				'legal_basis'  => '§ 25 Abs. 1 TDDDG, Art. 6 Abs. 1 lit. a DSGVO',
 				'always_visible' => true,
 				'required'     => false,
@@ -2538,16 +3806,8 @@ class Feuer_Cookie_Plugin {
 				'privacy_url'  => 'https://www.openstreetmap.org/copyright',
 				'cookies'      => array(),
 				'loads_external_resources' => true,
-				'always_visible' => true,
-				'required'     => false,
-			),
-			'leaflet'                      => array(
-				'label'        => 'Leaflet',
-				'category'     => 'maps',
-				'provider'     => 'Leaflet',
-				'purpose'      => 'Darstellung interaktiver Kartenoberflächen.',
-				'legal_basis'  => '§ 25 Abs. 1 TDDDG, Art. 6 Abs. 1 lit. a DSGVO',
-				'description'  => 'Leaflet wird nur berücksichtigt, wenn die Kartenfunktion auf der Website eingesetzt wird.',
+				// Nur sichtbar, wenn Karten erkannt wurden oder Feuer-Einsatzberichte aktiv ist.
+				'always_visible' => false,
 				'required'     => false,
 			),
 			'google_analytics'             => array(
@@ -2691,7 +3951,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return array<string,array<string,mixed>>
 	 */
-	private function get_visible_vendor_definitions() {
+	public function get_visible_vendor_definitions() {
 		$base     = $this->get_registered_service_definitions();
 		$detected = $this->get_detected_vendor_definitions();
 		$visible  = array();
@@ -2741,6 +4001,14 @@ class Feuer_Cookie_Plugin {
 				continue;
 			}
 
+			// 2.0.6: Unbekannte Domains, die nur im Quelltext eines Plugins oder
+			// Themes stehen (z. B. ein PayPal-Spendenknopf in einer Admin-Seite),
+			// gehören nicht in den Banner. Sie zählen erst, wenn sie im Inhalt
+			// einer Seite stehen oder der Cookie-Scanner sie im Browser sieht.
+			if (! isset($known[ $slug ]) && ! $this->is_confirmed_detected_service($service)) {
+				continue;
+			}
+
 			if (! isset($vendors[ $slug ])) {
 				$vendors[ $slug ] = isset($known[ $slug ])
 					? $known[ $slug ]
@@ -2761,6 +4029,75 @@ class Feuer_Cookie_Plugin {
 		}
 
 		return $vendors;
+	}
+
+	/**
+	 * 2.0.6: Ist ein unbekannter Dienst auf der Website wirklich im Einsatz?
+	 * Ja, wenn er im veröffentlichten Inhalt steht oder der Cookie-Scanner
+	 * seinen Host beim Laden der Seiten im Browser gesehen hat.
+	 *
+	 * @param array<string,mixed> $service Diagnose-Eintrag.
+	 * @return bool
+	 */
+	private function is_confirmed_detected_service($service) {
+		$location = (string) ($service['location'] ?? '');
+
+		if (0 === strpos($location, 'Inhalt: ')) {
+			return true;
+		}
+
+		$domain = $this->normalize_service_host((string) ($service['domain'] ?? ''));
+
+		if ('' === $domain) {
+			return false;
+		}
+
+		$scan = get_option('feuer_cookie_scan_result', array());
+
+		foreach ((array) ($scan['hosts'] ?? array()) as $host) {
+			$host = $this->normalize_service_host((string) $host);
+
+			if ('' !== $host && ($this->service_host_matches($host, $domain) || $this->service_host_matches($domain, $host))) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * 2.0.6: Domains, die die Diagnose nur im Quelltext von Plugins oder Themes
+	 * gefunden hat und die deshalb nicht im Banner stehen.
+	 *
+	 * @return array<string,array<int,string>> Domain => Fundstellen.
+	 */
+	public function get_code_only_detected_domains() {
+		$report = get_option($this->diagnostics_key, array());
+		$known  = $this->get_registered_service_definitions();
+		$out    = array();
+
+		foreach ((array) ($report['services'] ?? array()) as $service) {
+			if (! is_array($service) || ! $this->is_browser_request_diagnostic_service($service)) {
+				continue;
+			}
+			$domain = strtolower((string) ($service['domain'] ?? ''));
+			$slug   = $this->vendor_slug_from_service((string) ($service['service'] ?? ''), $domain);
+			if ('' === $domain || '' === $slug || isset($known[ $slug ]) || $this->is_confirmed_detected_service($service)) {
+				continue;
+			}
+			if ('cloudflare.com' === $domain || str_ends_with($domain, '.cloudflare.com')) {
+				continue;
+			}
+			$out[ $domain ][] = (string) ($service['location'] ?? '');
+		}
+
+		foreach ($out as $domain => $locations) {
+			$out[ $domain ] = array_values(array_unique(array_filter($locations)));
+		}
+
+		ksort($out);
+
+		return $out;
 	}
 
 	/**
@@ -2846,13 +4183,38 @@ class Feuer_Cookie_Plugin {
 		}
 	}
 
+	/** Normalize a DNS hostname without accepting mere substring lookalikes. */
+	private function normalize_service_host($host) {
+		$host = strtolower(rtrim(trim((string) $host), '.'));
+		if (function_exists('idn_to_ascii') && preg_match('/[^\x20-\x7e]/', $host)) {
+			$ascii = idn_to_ascii($host, IDNA_DEFAULT);
+			if (false !== $ascii) { $host = strtolower($ascii); }
+		}
+		return $host;
+	}
+
+	/** Match only the domain itself and its true DNS subdomains. */
+	private function service_host_matches($host, $domain) {
+		$host = $this->normalize_service_host($host);
+		$domain = $this->normalize_service_host(ltrim((string) $domain, '*.'));
+		if ('' === $host || '' === $domain) { return false; }
+		return $host === $domain || str_ends_with($host, '.' . $domain);
+	}
+
+	private function service_host_matches_any($host, $domains) {
+		foreach ((array) $domains as $domain) {
+			if ($this->service_host_matches($host, $domain)) { return true; }
+		}
+		return false;
+	}
+
 	/**
 	 * Ordnet eine URL einem Vendorslug zu.
 	 *
 	 * @param string $url URL.
 	 * @return string
 	 */
-	private function match_vendor_slug_from_url($url) {
+	public function match_vendor_slug_from_url($url) {
 		$matched = sanitize_key((string) apply_filters('feuer_cookie_match_service_for_url', '', $url));
 
 		if ($matched) {
@@ -2865,56 +4227,56 @@ class Feuer_Cookie_Plugin {
 			return $integrated_service;
 		}
 
-		$host = strtolower((string) wp_parse_url($url, PHP_URL_HOST));
+		$host = $this->normalize_service_host((string) wp_parse_url($url, PHP_URL_HOST));
 		$path = strtolower((string) wp_parse_url($url, PHP_URL_PATH));
 
 		if (! $host) {
 			return '';
 		}
 
-		if ((false !== strpos($host, 'google.com') || false !== strpos($host, 'recaptcha.net')) && false !== strpos($path, 'recaptcha')) {
+		if (($this->service_host_matches($host, 'google.com') || $this->service_host_matches($host, 'recaptcha.net')) && false !== strpos($path, 'recaptcha')) {
 			return 'google_recaptcha';
 		}
 
 		foreach ($this->get_registered_service_definitions() as $service_id => $service) {
 			foreach ((array) ($service['domains'] ?? array()) as $domain) {
-				$domain = strtolower((string) $domain);
+				$domain = $this->normalize_service_host($domain);
 
-				if ($domain && false !== strpos($host, $domain)) {
+				if ($this->service_host_matches($host, $domain)) {
 					return $service_id;
 				}
 			}
 		}
 
-		if (false !== strpos($host, 'openstreetmap.org') || false !== strpos($host, 'nominatim.openstreetmap.org') || false !== strpos($host, 'leafletjs.com')) {
+		if ($this->service_host_matches($host, 'openstreetmap.org') || $this->service_host_matches($host, 'nominatim.openstreetmap.org') || $this->service_host_matches($host, 'leafletjs.com')) {
 			return 'leaflet_osm';
 		}
 
-		if (false !== strpos($host, 'google-analytics.com') || false !== strpos($host, 'googletagmanager.com') || false !== strpos($host, 'doubleclick.net')) {
+		if ($this->service_host_matches($host, 'google-analytics.com') || $this->service_host_matches($host, 'googletagmanager.com') || $this->service_host_matches($host, 'doubleclick.net')) {
 			return 'google_analytics';
 		}
 
-		if (false !== strpos($host, 'fonts.googleapis.com') || false !== strpos($host, 'fonts.gstatic.com')) {
+		if ($this->service_host_matches($host, 'fonts.googleapis.com') || $this->service_host_matches($host, 'fonts.gstatic.com')) {
 			return 'google_fonts';
 		}
 
-		if (false !== strpos($host, 'youtube.com') || false !== strpos($host, 'youtube-nocookie.com') || false !== strpos($host, 'youtu.be')) {
+		if ($this->service_host_matches($host, 'youtube.com') || $this->service_host_matches($host, 'youtube-nocookie.com') || $this->service_host_matches($host, 'youtu.be')) {
 			return 'youtube';
 		}
 
-		if (false !== strpos($host, 'vimeo.com')) {
+		if ($this->service_host_matches($host, 'vimeo.com')) {
 			return 'vimeo';
 		}
 
-		if (false !== strpos($host, 'fontawesome.com') || false !== strpos($host, 'kit.fontawesome.com') || false !== strpos($host, 'use.fontawesome.com')) {
+		if ($this->service_host_matches($host, 'fontawesome.com') || $this->service_host_matches($host, 'kit.fontawesome.com') || $this->service_host_matches($host, 'use.fontawesome.com')) {
 			return 'font_awesome';
 		}
 
-		if (false !== strpos($host, 'unpkg.com')) {
+		if ($this->service_host_matches($host, 'unpkg.com')) {
 			return 'unpkg_cdn';
 		}
 
-		if (false !== strpos($host, 'bootstrapcdn.com') || false !== strpos($host, 'jsdelivr.net')) {
+		if ($this->service_host_matches($host, 'bootstrapcdn.com') || $this->service_host_matches($host, 'jsdelivr.net')) {
 			return 'bootstrap_cdn';
 		}
 
@@ -2928,22 +4290,22 @@ class Feuer_Cookie_Plugin {
 	 * @return string
 	 */
 	private function match_integrated_vendor_from_url($url) {
-		$host = strtolower((string) wp_parse_url($url, PHP_URL_HOST));
+		$host = $this->normalize_service_host((string) wp_parse_url($url, PHP_URL_HOST));
 		$path = strtolower((string) wp_parse_url($url, PHP_URL_PATH));
 
 		if (! $host) {
 			return '';
 		}
 
-		if (false !== strpos($host, 'openstreetmap.org') || false !== strpos($host, 'nominatim.openstreetmap.org') || false !== strpos($host, 'leafletjs.com')) {
+		if ($this->service_host_matches($host, 'openstreetmap.org') || $this->service_host_matches($host, 'nominatim.openstreetmap.org') || $this->service_host_matches($host, 'leafletjs.com')) {
 			return 'leaflet_osm';
 		}
 
-		if (false !== strpos($host, 'mapquestapi.com')) {
+		if ($this->service_host_matches($host, 'mapquestapi.com')) {
 			return 'leaflet_osm';
 		}
 
-		if ((false !== strpos($host, 'unpkg.com') || false !== strpos($host, 'jsdelivr.net')) && (false !== strpos($path, 'leaflet') || false !== strpos($path, 'togeojson'))) {
+		if (($this->service_host_matches($host, 'unpkg.com') || $this->service_host_matches($host, 'jsdelivr.net')) && (false !== strpos($path, 'leaflet') || false !== strpos($path, 'togeojson'))) {
 			return 'leaflet_osm';
 		}
 
@@ -3066,7 +4428,7 @@ class Feuer_Cookie_Plugin {
 	private function build_consent_record($preferences, $decision, $service_id = '', $privacy_acknowledged = false) {
 		$settings = $this->get_settings();
 
-		return array(
+		$record = array(
 			'decision'             => $decision,
 			'service_id'           => $service_id,
 			'timestamp'            => current_time('mysql'),
@@ -3075,6 +4437,17 @@ class Feuer_Cookie_Plugin {
 			'privacy_acknowledged' => (bool) $privacy_acknowledged,
 			'preferences'          => $this->sanitize_preferences($preferences),
 		);
+		$record['signature'] = $this->consent_record_signature($record);
+		return $record;
+	}
+
+	/**
+	 * Return a server-generated integrity code for the complete consent record.
+	 * WP salts are used; invalidating them requires renewed consent.
+	 */
+	private function consent_record_signature($record) {
+		unset($record['signature']);
+		return hash_hmac('sha256', (string) wp_json_encode($record), wp_salt('auth') . wp_salt('secure_auth'));
 	}
 
 	/**
@@ -3115,7 +4488,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return array<string,mixed>
 	 */
-	private function get_saved_consent_record() {
+	public function get_saved_consent_record() {
 		$raw_cookie = wp_unslash($_COOKIE[ $this->get_cookie_name('preferences') ] ?? '');
 
 		if (! $raw_cookie) {
@@ -3123,18 +4496,16 @@ class Feuer_Cookie_Plugin {
 		}
 
 		$decoded = $this->decode_preferences_payload($raw_cookie);
+		$provided_signature = (string) ($decoded['signature'] ?? '');
+		if (! preg_match('/^[a-f0-9]{64}$/', $provided_signature)
+			|| ! hash_equals($this->consent_record_signature($decoded), $provided_signature)) {
+			return array();
+		}
 
 		if (isset($decoded['preferences']) && is_array($decoded['preferences'])) {
 			$decoded['preferences'] = $this->sanitize_preferences($decoded['preferences']);
 			$decoded['privacy_acknowledged'] = ! empty($decoded['privacy_acknowledged']);
 			return $decoded;
-		}
-
-		if (isset($decoded['categories']) || isset($decoded['vendors'])) {
-			return array(
-				'privacy_acknowledged' => false,
-				'preferences'          => $this->sanitize_preferences($decoded),
-			);
 		}
 
 		return array();
@@ -3324,7 +4695,7 @@ class Feuer_Cookie_Plugin {
 
 		$service_id = sanitize_key($service_id);
 		$days       = max(1, min(365, absint($days)));
-		$since      = wp_date('Y-m-d 00:00:00', current_time('timestamp') - (($days - 1) * DAY_IN_SECONDS));
+		$since      = wp_date('Y-m-d 00:00:00', time() - (($days - 1) * DAY_IN_SECONDS));
 		$empty      = array(
 			'service'           => $service_id,
 			'days'              => $days,
@@ -3369,7 +4740,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return bool
 	 */
-	private function should_handle_frontend_request() {
+	public function should_handle_frontend_request() {
 		if (is_admin() || wp_doing_ajax() || wp_doing_cron()) {
 			return false;
 		}
@@ -3390,7 +4761,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return string
 	 */
-	private function get_consent_state() {
+	public function get_consent_state() {
 		if ($this->is_demo_mode_active()) {
 			return 'unknown';
 		}
@@ -3416,7 +4787,40 @@ class Feuer_Cookie_Plugin {
 			return 'unknown';
 		}
 
+		// 2.0.0: Einwilligung nach Ablauf der Gültigkeit erneut abfragen, auch wenn
+		// das Cookie im Browser länger lebt (z. B. durch Browser-Erweiterungen).
+		if ($this->is_consent_record_expired($record)) {
+			return 'unknown';
+		}
+
 		return 'configured';
+	}
+
+	/**
+	 * 2.0.0: Prüft, ob eine Einwilligung älter als die eingestellte Gültigkeit ist.
+	 *
+	 * @param array<string,mixed> $record Consent record.
+	 * @return bool
+	 */
+	public function is_consent_record_expired($record) {
+		$days = max(1, (int) ($this->get_settings()['consent_cookie_days'] ?? 365));
+		try {
+			$given = new DateTimeImmutable((string) ($record['timestamp'] ?? ''), wp_timezone());
+		} catch (Exception $e) {
+			return true;
+		}
+		return $given->getTimestamp() + ($days * DAY_IN_SECONDS) < time();
+	}
+
+	/**
+	 * 2.0.0: Kurze, nicht personenbezogene Consent-ID aus der Signatur (10 Zeichen).
+	 *
+	 * @param array<string,mixed> $record Consent record.
+	 * @return string
+	 */
+	public static function consent_id_from_record($record) {
+		$signature = strtoupper(substr((string) ($record['signature'] ?? ''), 0, 10));
+		return preg_match('/^[A-F0-9]{10}$/', $signature) ? substr($signature, 0, 5) . '-' . substr($signature, 5) : '';
 	}
 
 	/**
@@ -3425,7 +4829,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $type consent, revision, preferences or session.
 	 * @return string
 	 */
-	private function get_cookie_name($type) {
+	public function get_cookie_name($type) {
 		$settings = $this->get_settings();
 		$base     = sanitize_key((string) ($settings['cookie_name'] ?? $this->consent_cookie));
 
@@ -3461,7 +4865,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return bool
 	 */
-	private function is_admin_bypass_active() {
+	public function is_admin_bypass_active() {
 		if ($this->is_demo_mode_active()) {
 			return false;
 		}
@@ -3480,7 +4884,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return bool
 	 */
-	private function is_demo_mode_active() {
+	public function is_demo_mode_active() {
 		return ! empty($this->get_settings()['demo_mode']);
 	}
 
@@ -3500,6 +4904,7 @@ class Feuer_Cookie_Plugin {
 		foreach ($cookie_types as $cookie_type) {
 			$this->set_cookie($this->get_cookie_name($cookie_type), '', -1);
 		}
+		$this->clear_analytics_session_cookie();
 	}
 
 	/**
@@ -3545,7 +4950,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $category Category slug.
 	 * @return string
 	 */
-	private function category_label($category) {
+	public function category_label($category) {
 		$categories = $this->get_category_definitions();
 
 		return isset($categories[ $category ]['label']) ? (string) $categories[ $category ]['label'] : (string) $category;
@@ -3690,6 +5095,82 @@ class Feuer_Cookie_Plugin {
 	}
 
 	/**
+	 * 2.0.4: Ereignis eines Schwester-Plugins zählen (z. B. Kontaktformular
+	 * gesendet). Nur mit Statistik-Einwilligung, ohne Inhalte.
+	 *
+	 * @param string              $event Ereignis-Slug.
+	 * @param string              $label Bereich.
+	 * @param array<string,mixed> $args  Optional path.
+	 * @return bool
+	 */
+	public function track_integration_event($event, $label = '', $args = array()) {
+		$event = sanitize_key($event);
+		if ('' === $event || ! $this->has_category_consent('statistics')) {
+			return false;
+		}
+		$path = isset($args['path']) ? '/' . trim(sanitize_text_field((string) $args['path']), '/') . '/' : '';
+		$this->log_event('integration_event', null, array('event' => $event, 'label' => sanitize_key($label)), '' !== $path ? array('request_path' => $path) : array());
+		return true;
+	}
+
+	/**
+	 * 2.0.7: Einwilligung aus einem Formular (z. B. Feuer-Kontaktform) im
+	 * Consent-Protokoll festhalten. Setzt bewusst kein Cookie (keine
+	 * Sitzungs-ID): Das Formular braucht dafür keine Cookie-Einwilligung.
+	 * Gespeichert werden nur Anfrage-Nr., Text und Version der Einwilligung,
+	 * Seite und die IP nach der Einstellung „Besucher-IP“ – keine Formularinhalte.
+	 *
+	 * @param array<string,mixed> $meta         Nachweisdaten.
+	 * @param string              $request_path Öffentlicher Pfad der Formularseite oder leer.
+	 * @return bool
+	 */
+	public function log_form_consent($meta, $request_path = '') {
+		global $wpdb;
+
+		if (! $this->table_exists('events') || ! is_array($meta)) {
+			return false;
+		}
+		$ip         = $this->get_client_ip();
+		$ip_address = $this->mask_ip($ip);
+		$ip_hash    = $this->hash_ip($ip);
+		if ('none' === (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked')) {
+			$ip_address = '';
+			$ip_hash    = '';
+		}
+		$path = '' !== (string) $request_path ? (string) $request_path : '/';
+
+		$inserted = $wpdb->insert(
+			$this->tables['events'],
+			array(
+				'session_token' => '',
+				'consent_state' => $this->get_consent_state(),
+				'request_type'  => 'consent_form',
+				'request_url'   => esc_url_raw(home_url($path)),
+				'request_path'  => $path,
+				'referrer_url'  => '',
+				'referrer_path' => '',
+				'page_title'    => '',
+				'ip_address'    => $ip_address,
+				'ip_hash'       => $ip_hash,
+				'user_agent'    => '',
+				'browser_lang'  => '',
+				'country_code'  => '',
+				'country_name'  => '',
+				'city'          => '',
+				'device_type'   => '',
+				'browser_name'  => '',
+				'os_name'       => '',
+				'is_robot'      => 0,
+				'meta_json'     => wp_json_encode($meta),
+				'created_at'    => current_time('mysql'),
+			),
+			array('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s')
+		);
+
+		return false !== $inserted;
+	}
+
+	/**
 	 * Insert an event row.
 	 *
 	 * @param string              $type Event type.
@@ -3704,8 +5185,19 @@ class Feuer_Cookie_Plugin {
 		$ip            = $this->get_client_ip();
 		$session_token = $this->ensure_session_token();
 		$request_path  = $this->current_path();
+		// AJAX events (consent decisions) describe the visitor's page, not admin-ajax.php.
+		if (! empty($context['request_path']) && is_string($context['request_path'])) {
+			$request_path = $context['request_path'];
+		}
 		$request_url   = esc_url_raw(home_url($request_path));
 		$ip_address    = $this->mask_ip($ip);
+		$ip_hash       = $this->hash_ip($ip);
+		// 2.0.0: Einstellung „Besucher-IP: keine“ gilt auch für das Consent-Protokoll.
+		// Bei „gekürzt“ und „vollständig“ bleibt es bei der gekürzten Adresse als Nachweis.
+		if ('none' === (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked')) {
+			$ip_address = '';
+			$ip_hash    = '';
+		}
 		$consent       = $consent_state ? $consent_state : $this->get_consent_state();
 
 		$inserted = $wpdb->insert(
@@ -3720,7 +5212,7 @@ class Feuer_Cookie_Plugin {
 				'referrer_path' => '',
 				'page_title'    => '',
 				'ip_address'    => $ip_address,
-				'ip_hash'       => $this->hash_ip($ip),
+				'ip_hash'       => $ip_hash,
 				'user_agent'    => '',
 				'browser_lang'  => '',
 				'country_code'  => '',
@@ -3753,6 +5245,7 @@ class Feuer_Cookie_Plugin {
 		global $wpdb;
 
 		$day             = current_time('Y-m-d');
+		$next_day        = (new DateTimeImmutable($day, wp_timezone()))->modify('+1 day')->format('Y-m-d');
 		$page_views      = 'page_view' === $type ? 1 : 0;
 		$accepts         = in_array($type, array('consent_accept_all', 'consent_custom', 'consent_service_allow'), true) ? 1 : 0;
 		$declines        = 'consent_necessary' === $type ? 1 : 0;
@@ -3761,19 +5254,13 @@ class Feuer_Cookie_Plugin {
 		$events_table    = $this->table_sql('events');
 		$daily_stats_table = $this->table_sql('daily_stats');
 
-		if ('page_view' === $type) {
-			$already_seen = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT COUNT(*) FROM {$events_table}
-					WHERE request_type = 'page_view'
-					AND session_token = %s
-					AND DATE(created_at) = %s",
-					$session_token,
-					$day
-				)
-			);
-
-			$unique_visitors = (int) $already_seen <= 1 ? 1 : 0;
+		if ('page_view' === $type && preg_match('/^[a-f0-9]{64}$/', (string) $session_token)) {
+			$session_table = $this->table_sql('session_days');
+			$inserted = $wpdb->query($wpdb->prepare(
+				"INSERT IGNORE INTO {$session_table} (day, session_token) VALUES (%s, %s)",
+				$day, $session_token
+			));
+			$unique_visitors = 1 === $inserted ? 1 : 0;
 		}
 
 		$wpdb->query(
@@ -3918,7 +5405,8 @@ class Feuer_Cookie_Plugin {
 		$target = inet_pton($ip);
 		$prefix = (int) $parts[1];
 
-		if (false === $subnet || false === $target || strlen($subnet) !== strlen($target)) {
+		if (! preg_match('/^\d+$/', $parts[1]) || false === $subnet || false === $target
+			|| strlen($subnet) !== strlen($target) || $prefix > (strlen($subnet) * 8)) {
 			return false;
 		}
 
@@ -3943,7 +5431,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return string
 	 */
-	private function get_client_ip() {
+	public function get_client_ip() {
 		$remote_addr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
 
 		if (! filter_var($remote_addr, FILTER_VALIDATE_IP) || ! $this->is_trusted_proxy($remote_addr)) {
@@ -3998,7 +5486,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $ip Client IP.
 	 * @return string
 	 */
-	private function mask_ip($ip) {
+	public function mask_ip($ip) {
 		if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
 			$parts    = explode('.', $ip);
 			$parts[3] = '0';
@@ -4006,8 +5494,10 @@ class Feuer_Cookie_Plugin {
 		}
 
 		if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-			$parts = explode(':', $ip);
-			return implode(':', array_slice($parts, 0, 4)) . '::';
+			$packed = inet_pton($ip);
+			if (false === $packed) { return ''; }
+			// /48 network prefix; zero all remaining bits in binary form.
+			return (string) inet_ntop(substr($packed, 0, 6) . str_repeat(chr(0), 10));
 		}
 
 		return '';
@@ -4028,8 +5518,33 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return array<string,string>
 	 */
+	/**
+	 * Read an ISO-3166 country supplied by trusted server GeoIP (or a local resolver).
+	 * Called only after consented tracking. Never persists or sends the visitor IP.
+	 *
+	 * @return array{country_code:string,country_name:string}
+	 */
+	public function get_analytics_country_location() {
+		$location = $this->get_request_location();
+		return array(
+			'country_code' => (string) ($location['country_code'] ?? ''),
+			'country_name' => (string) ($location['country_name'] ?? ''),
+		);
+	}
+
 	private function get_request_location() {
-		$country_code = strtoupper(sanitize_text_field(wp_unslash((string) ($_SERVER['GEOIP_COUNTRY_CODE'] ?? ''))));
+		// Values must be provided by the web server itself, not spoofable client headers.
+		$server_country = $_SERVER['GEOIP_COUNTRY_CODE'] ?? ($_SERVER['REDIRECT_GEOIP_COUNTRY_CODE'] ?? ($_SERVER['MM_COUNTRY_CODE'] ?? ''));
+		$country_code = strtoupper(sanitize_text_field((string) $server_country));
+		// Legacy local GeoIP extension is optional. The lookup is local and the address is never saved here.
+		if (! $country_code && function_exists('geoip_country_code_by_name')) {
+			$ip = $this->get_client_ip();
+			if (filter_var($ip, FILTER_VALIDATE_IP)) {
+				$country_code = strtoupper((string) geoip_country_code_by_name($ip));
+			}
+		}
+		// Custom on-server GeoIP implementations can supply a country without exporting the client IP.
+		$country_code = strtoupper(sanitize_text_field((string) apply_filters('feuer_cookie_geoip_country_code', $country_code)));
 		$city         = sanitize_text_field(wp_unslash((string) ($_SERVER['GEOIP_CITY'] ?? '')));
 
 		if (! preg_match('/^[A-Z]{2}$/', $country_code)) {
@@ -4051,29 +5566,40 @@ class Feuer_Cookie_Plugin {
 	 * @param string $code ISO country code.
 	 * @return string
 	 */
-	private function country_name_from_code($code) {
+	public function country_name_from_code($code) {
 		$code = strtoupper(trim((string) $code));
 		$names = array(
-			'AT' => 'Oesterreich',
+			'AT' => 'Österreich',
 			'BE' => 'Belgien',
 			'CH' => 'Schweiz',
 			'DE' => 'Deutschland',
-			'DK' => 'Daenemark',
+			'DK' => 'Dänemark',
 			'ES' => 'Spanien',
 			'FI' => 'Finnland',
 			'FR' => 'Frankreich',
-			'GB' => 'Vereinigtes Koenigreich',
+			'GB' => 'Vereinigtes Königreich',
 			'IT' => 'Italien',
 			'NL' => 'Niederlande',
 			'NO' => 'Norwegen',
 			'PL' => 'Polen',
 			'SE' => 'Schweden',
-			'TR' => 'Tuerkei',
+			'TR' => 'Türkei',
 			'UA' => 'Ukraine',
 			'US' => 'USA',
 		);
 
-		return $names[ $code ] ?? $code;
+		if (isset($names[$code])) { return $names[$code]; }
+		if (class_exists('Locale')) {
+			$label = Locale::getDisplayRegion('und-' . $code, 'de');
+			if (is_string($label) && $label && strtoupper($label) !== $code) { return $label; }
+		}
+		static $fallback_names = null;
+		if (null === $fallback_names) {
+			$filename = FEUER_COOKIE_PATH . 'assets/maps/country-names.json';
+			$decoded = is_file($filename) ? json_decode((string) file_get_contents($filename), true) : array();
+			$fallback_names = is_array($decoded) ? $decoded : array();
+		}
+		return (string) ($fallback_names[$code] ?? $code);
 	}
 
 	/**
@@ -4133,7 +5659,7 @@ class Feuer_Cookie_Plugin {
 	 * @return bool
 	 */
 	private function is_robot($user_agent) {
-		return (bool) preg_match('/bot|crawl|crawler|spider|slurp|preview|inspect|monitor|validator|fetch|facebookexternalhit|linkedinbot|embedly|discordbot|slackbot|telegrambot|whatsapp|applebot|yandex|bingpreview|mediapartners/i', $user_agent);
+		return (bool) preg_match('/bot|crawl|crawler|spider|slurp|preview|inspect|monitor|validator|fetch|facebookexternalhit|linkedinbot|embedly|discordbot|slackbot|telegrambot|whatsapp|applebot|yandex|bingpreview|mediapartners|chatgpt-user|oai-searchbot|claude-user|anthropic-ai|perplexity-user|google-inspectiontool/i', $user_agent);
 	}
 
 	/**
@@ -4141,10 +5667,26 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return bool
 	 */
-	private function is_robot_request() {
+	public function is_robot_request() {
 		$user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])) : '';
 
 		return '' !== $user_agent && $this->is_robot($user_agent);
+	}
+
+	/**
+	 * Public page path on which a consent decision was made.
+	 *
+	 * @param string $url Frontend page URL sent by the banner.
+	 * @return array<string,string>
+	 */
+	private function consent_page_context($url) {
+		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+		if (! $url || strtolower((string) wp_parse_url((string) $url, PHP_URL_HOST)) !== $site_host) {
+			return array();
+		}
+		// Only public content paths; query strings and private areas are never stored.
+		$path = $this->safe_public_tracking_path((string) $url);
+		return $path ? array('request_path' => $path) : array();
 	}
 
 	/**
@@ -4271,6 +5813,81 @@ class Feuer_Cookie_Plugin {
 	 * @param string $layout Banner layout identifier.
 	 * @return string
 	 */
+	/**
+	 * 2.0.5: Auswahl für das Aussehen der Knöpfe.
+	 *
+	 * @param string $group style, shape oder text.
+	 * @return array<string,string>
+	 */
+	public function get_button_options($group) {
+		switch ($group) {
+			case 'shape':
+				return array(
+					'square'  => 'Eckig (leicht abgerundet)',
+					'rounded' => 'Abgerundet',
+					'pill'    => 'Ganz rund (Pille)',
+				);
+			case 'text':
+				return array(
+					'normal' => 'Normale Schrift',
+					'caps'   => 'GROSSBUCHSTABEN, fett',
+				);
+			case 'style':
+			default:
+				return array(
+					'filled'  => 'Rot gefüllt',
+					'outline' => 'Rote Umrandung, ohne Füllung',
+					'soft'    => 'Hellrot hinterlegt',
+					'neutral' => 'Grau umrandet, weiß',
+					'dark'    => 'Dunkel gefüllt',
+					'link'    => 'Nur Text (Link)',
+				);
+		}
+	}
+
+	/**
+	 * Wert aus get_button_options() prüfen.
+	 *
+	 * @param string $group   Gruppe.
+	 * @param string $value   Wert.
+	 * @param string $default Standard.
+	 * @return string
+	 */
+	private function sanitize_button_option($group, $value, $default) {
+		$value = sanitize_key((string) $value);
+		return array_key_exists($value, $this->get_button_options($group)) ? $value : $default;
+	}
+
+	/**
+	 * CSS-Klassen für einen Knopf im Banner oder Dialog.
+	 *
+	 * @param string $button accept, decline, settings oder save.
+	 * @return string
+	 */
+	public function get_button_classes($button) {
+		$settings = $this->get_settings();
+		$key      = 'save' === $button ? 'settings' : $button;
+		$style    = $this->sanitize_button_option('style', (string) ($settings[ 'button_style_' . $key ] ?? ''), 'accept' === $key ? 'filled' : ('decline' === $key ? 'outline' : 'neutral'));
+		if ('save' === $button && 'link' === $style) {
+			$style = 'neutral';
+		}
+		$shape = $this->sanitize_button_option('shape', (string) ($settings['button_shape'] ?? ''), 'square');
+		$text  = $this->sanitize_button_option('text', (string) ($settings['button_text'] ?? ''), 'normal');
+		return 'fc-btn fc-btn--' . $style . ' fc-btn-shape--' . $shape . ' fc-btn-text--' . $text;
+	}
+
+	/**
+	 * 2.0.4: Anzeige des Banners. overlay = deckt die Seite ab und sperrt das
+	 * Scrollen, docked = unten angedockt, die Seite bleibt bedienbar.
+	 *
+	 * @param string $mode Modus.
+	 * @return string
+	 */
+	private function sanitize_banner_display_mode($mode) {
+		$mode = sanitize_key((string) $mode);
+		return in_array($mode, array('overlay', 'docked'), true) ? $mode : 'overlay';
+	}
+
 	private function sanitize_banner_layout($layout) {
 		$allowed = array_keys($this->get_banner_layout_options());
 		if (in_array($layout, $allowed, true)) {
@@ -4290,7 +5907,7 @@ class Feuer_Cookie_Plugin {
 			}
 		}
 
-		return 'bottom-right';
+		return 'simple-bar';
 	}
 
 	/**
@@ -4320,507 +5937,366 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function render_overview_page() {
-		$settings = $this->get_settings();
-		$analytics_active = defined('FEUER_ANALYTICS_VERSION');
-		$analytics_sync   = $this->is_feuer_analytics_sync_enabled();
-		$analytics_report = $analytics_sync ? $this->get_consent_report('feuer-analytics', 30) : array();
-
-		$this->render_admin_header('Cookie-Uebersicht', 'Consent, Dienste und optional einwilligungsbasierte Reichweitenmessung.');
-		?>
-		<div class="feuer-cookie-grid feuer-cookie-grid--three">
-			<div class="feuer-cookie-card"><p class="feuer-cookie-card__label">Modell</p><h3>Opt-in aktiv</h3><p>Optionale Dienste bleiben bis zu einer ausdruecklichen Auswahl blockiert.</p></div>
-			<div class="feuer-cookie-card"><p class="feuer-cookie-card__label">Consent-Revision</p><h3><?php echo esc_html((string) $settings['consent_revision']); ?></h3><p>Eine neue Revision fordert Besucher erneut zur Auswahl auf.</p></div>
-			<div class="feuer-cookie-card"><p class="feuer-cookie-card__label">GTM Consent Mode v2</p><h3><?php echo ! empty($settings['gtm_consent_mode']) ? 'Aktiv' : 'Aus'; ?></h3><p>Google-Speicher bleibt standardmaessig verweigert.</p></div>
-		</div>
-		<div class="feuer-cookie-panel"><h2>Naechste Schritte</h2><p><a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-analytics')); ?>">Statistik öffnen</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=banner')); ?>">Banner pruefen</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=services')); ?>">Dienste verwalten</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-diagnostics')); ?>">Kompatibilitaet pruefen</a></p></div>
-		<div class="feuer-cookie-panel">
-			<h2>Feuer Analytics</h2>
-			<?php if (! $analytics_sync) : ?>
-				<p>Die Synchronisierung ist ausgeschaltet. Feuer Analytics bleibt über Feuer-Cookie gesperrt.</p>
-				<p><a class="button" href="<?php echo esc_url($this->get_settings_page_url('privacy')); ?>">Synchronisierung einrichten</a></p>
-			<?php elseif (! $analytics_active) : ?>
-				<p>Die Synchronisierung ist aktiviert, aber Feuer Analytics ist nicht aktiv. Es werden keine Besuchsdaten durch dieses Plugin erfasst.</p>
-			<?php else : ?>
-				<p><strong>Synchronisiert und einwilligungsbasiert.</strong> Feuer Analytics erhält ausschließlich die aktuelle Freigabe für den Dienst „Feuer Analytics“.</p>
-				<p>Letzte 30 Tage: <?php echo esc_html(number_format_i18n((int) ($analytics_report['opt_in_events'] ?? 0))); ?> explizite Freigaben, <?php echo esc_html(number_format_i18n((int) ($analytics_report['optional_consents'] ?? 0))); ?> optionale Einwilligungen.</p>
-				<p><a class="button" href="<?php echo esc_url(admin_url('admin.php?page=wps_overview_page')); ?>">Gemeinsamen Bericht öffnen</a> <a class="button" href="<?php echo esc_url($this->get_settings_page_url('privacy')); ?>">Synchronisierung verwalten</a></p>
-			<?php endif; ?>
-		</div>
-		<?php
-		$this->render_admin_footer();
-		return;
-
 		global $wpdb;
-
-		$this->render_admin_header('Uebersicht', 'Zentrale Kennzahlen, Besuchstrends und letzte Consent-Ereignisse.');
-		$activity_since = wp_date('Y-m-d H:i:s', current_time('timestamp') - (14 * DAY_IN_SECONDS));
-		$events_table = $this->table_sql('events');
-		$daily_stats_table = $this->table_sql('daily_stats');
-
-		$totals = $wpdb->get_row(
-			"SELECT
-				COALESCE(SUM(page_views), 0) AS page_views,
-				COALESCE(SUM(unique_visitors), 0) AS unique_visitors,
-				COALESCE(SUM(consents_accept), 0) AS consents_accept,
-				COALESCE(SUM(consents_decline), 0) AS consents_decline,
-				COALESCE(SUM(blocked_requests), 0) AS blocked_requests
-			FROM {$daily_stats_table}",
-			ARRAY_A
-		);
-		$recent_days = $wpdb->get_results(
-			"SELECT * FROM {$daily_stats_table} ORDER BY day DESC LIMIT 14",
-			ARRAY_A
-		);
-
-		$hourly_series = $this->get_hourly_page_view_series(48);
-		$top_ips       = $this->get_top_ip_rows(14, 8);
-		$engagement_pages = $this->get_page_engagement_rows(14, 8);
-		$top_locations = $this->get_top_location_rows(14, 8);
-		$top_countries = $this->get_top_country_rows(30, 24);
-		$screen_sizes  = $this->get_screen_dimension_rows(30, 8);
-		$period_summaries = $this->get_traffic_period_summaries();
-		$referrer_sources = $this->get_external_referrer_source_rows(30, 12);
-		$top_devices   = $this->get_top_dimension_rows('device_type', 14, 8);
-		$top_browsers  = $this->get_top_dimension_rows('browser_name', 14, 8);
-		$top_os        = $this->get_top_dimension_rows('os_name', 14, 8);
-		$consent_devices  = $this->get_consent_dimension_rows('device_type', 30, 8);
-		$consent_browsers = $this->get_consent_dimension_rows('browser_name', 30, 8);
-
-		$top_pages = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT request_path, COUNT(*) AS hits
-				FROM {$events_table}
-				WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s
-				GROUP BY request_path
-				ORDER BY hits DESC
-				LIMIT 8",
-				$activity_since
-			),
-			ARRAY_A
-		);
-
-		$transitions = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT referrer_path, request_path, COUNT(*) AS hits
-				FROM {$events_table}
-				WHERE request_type = 'page_view' AND is_robot = 0 AND referrer_path <> '' AND referrer_path IS NOT NULL AND created_at >= %s
-				GROUP BY referrer_path, request_path
-				ORDER BY hits DESC
-				LIMIT 8",
-				$activity_since
-			),
-			ARRAY_A
-		);
-
-		$recent_events = $wpdb->get_results(
-			"SELECT * FROM {$events_table} ORDER BY created_at DESC LIMIT 12",
-			ARRAY_A
-		);
-
-		$report = get_option($this->diagnostics_key, array());
-		$day_offset = isset($_GET['feuer_cookie_day_offset']) ? absint(wp_unslash($_GET['feuer_cookie_day_offset'])) : 0;
-		$day_offset = max(0, min(30, $day_offset));
-		$selected_day_ts = current_time('timestamp') - ($day_offset * DAY_IN_SECONDS);
-		$selected_day = wp_date('Y-m-d', $selected_day_ts);
-		$daily_series = $this->get_daily_page_view_series(30);
-		$selected_day_stats = $this->get_daily_stats_for_day($selected_day);
-		$selected_day_pages = $this->get_top_pages_for_day($selected_day, 8);
-		$selected_day_peak = $this->get_peak_chart_point($daily_series);
-		$hourly_total = 0;
-		$last_hour    = ! empty($hourly_series) ? end($hourly_series) : array('label' => '-', 'value' => 0);
-		$peak_hour    = $this->get_peak_chart_point($hourly_series);
-		$ip_storage_label = ! empty($this->get_settings()['store_full_ip']) ? 'Voll-IP' : 'Maskiert';
-		$top_engagement = ! empty($engagement_pages) ? $engagement_pages[0] : array(
-			'request_path'        => '-',
-			'total_active'        => 0,
-		);
-
-		foreach ($hourly_series as $point) {
-			$hourly_total += (int) ($point['value'] ?? 0);
-		}
-
+		$settings = $this->get_settings();
+		$table = $this->table_sql('events');
+		$now = time();
+		$since = wp_date('Y-m-d H:i:s', $now - 30 * DAY_IN_SECONDS);
+		$previous_since = wp_date('Y-m-d H:i:s', $now - 60 * DAY_IN_SECONDS);
+		$views = $this->table_exists('events') ? $wpdb->get_row($wpdb->prepare(
+			"SELECT COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions, COUNT(DISTINCT request_path) AS pages FROM {$table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s",
+			$since
+		), ARRAY_A) : array();
+		$old_views = $this->table_exists('events') ? (int) $wpdb->get_var($wpdb->prepare(
+			"SELECT COUNT(*) FROM {$table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s AND created_at < %s", $previous_since, $since
+		)) : 0;
+		$realtime = $this->get_realtime_status();
+		$seo_report = (array) get_option($this->seo_audit_key, array());
+		$seo_totals = (array) ($seo_report['totals'] ?? array());
+		$technical = (array) get_option($this->technical_audit_key, array());
+		$this->render_admin_header('Übersicht', 'Website-Überblick: Reichweite, Einwilligung, technische Diagnose und SEO-Prüfungen.');
+		$this->render_aggregate_traffic_panel(30);
 		?>
 		<div class="feuer-cookie-grid feuer-cookie-grid--cards">
-			<?php $this->render_stat_card('Gesamtaufrufe', (int) ($totals['page_views'] ?? 0), 'Summe aller protokollierten Seitenaufrufe.'); ?>
-			<?php $this->render_stat_card('Sitzungen', (int) ($totals['unique_visitors'] ?? 0), 'Eindeutige Besuchssitzungen auf Tagesbasis.'); ?>
-			<?php $this->render_stat_card('Optionale Freigaben', (int) ($totals['consents_accept'] ?? 0), 'Erfasste Freigaben optionaler Dienste seit Aktivierung.'); ?>
-			<?php $this->render_stat_card('Nur erforderliche Dienste', (int) ($totals['consents_decline'] ?? 0), 'Besuche mit ausschliesslich erforderlichen Diensten.'); ?>
-			<?php $this->render_stat_card('Geblockte Anfragen', (int) ($totals['blocked_requests'] ?? 0), 'Anfragen von gesperrten IPs.'); ?>
+			<?php $this->render_stat_card('Einwilligungsbasierte Seitenaufrufe · 30 Tage', number_format_i18n((int) ($views['views'] ?? 0)), $this->get_analytics_delta_hint((int) ($views['views'] ?? 0), $old_views)); ?>
+			<?php $this->render_stat_card('Sitzungen · 30 Tage', number_format_i18n((int) ($views['sessions'] ?? 0)), 'Pseudonyme 30-Minuten-Sitzungen, keine geräteübergreifenden Einzelpersonen.'); ?>
+			<?php $this->render_stat_card('Aktive · 15 Minuten', number_format_i18n((int) $realtime['active_15m']), 'Sitzungen mit Seitenaufrufen; keine Echtzeit-Präsenzgarantie.'); ?>
+			<?php $this->render_stat_card('SEO-Seiten geprüft', number_format_i18n((int) ($seo_totals['pages'] ?? 0)), empty($seo_report) ? 'SEO-Audit wurde noch nicht ausgeführt.' : 'Letzter Lauf: ' . ($seo_report['generated_at'] ?? '-')); ?>
 		</div>
-
-		<div class="feuer-cookie-period-grid" aria-label="Besuchszeiträume">
-			<?php foreach ($period_summaries as $period) : ?>
-				<div class="feuer-cookie-period-card">
-					<span><?php echo esc_html((string) $period['label']); ?></span>
-					<strong><?php echo esc_html(number_format_i18n((int) $period['views'])); ?></strong>
-					<small><?php echo esc_html(number_format_i18n((int) $period['visitors'])); ?> Besucher · <?php echo esc_html((string) $period['days']); ?> Tage</small>
-				</div>
-			<?php endforeach; ?>
-		</div>
-
-		<div class="feuer-cookie-panel feuer-cookie-panel--chart feuer-cookie-daily-dashboard">
-			<div class="feuer-cookie-chart__header">
-				<div>
-					<p class="feuer-cookie-chart__eyebrow">Tagesansicht</p>
-					<h2>Besuche nach Tagen</h2>
-					<p class="feuer-cookie-chart__subline">Letzte 30 Tage, mit Tagesauswahl bis maximal 30 Tage zurueck.</p>
-				</div>
-				<div class="feuer-cookie-day-nav" aria-label="Tagesstatistik wechseln">
-					<a class="button button-secondary<?php echo 0 === $day_offset ? ' disabled' : ''; ?>" href="<?php echo esc_url($this->get_overview_day_url(max(0, $day_offset - 1))); ?>">Neuer</a>
-					<a class="button button-secondary" href="<?php echo esc_url($this->get_overview_day_url(0)); ?>">Heute</a>
-					<a class="button button-secondary<?php echo $day_offset >= 30 ? ' disabled' : ''; ?>" href="<?php echo esc_url($this->get_overview_day_url(min(30, $day_offset + 1))); ?>">Aelter</a>
-				</div>
-			</div>
-			<div class="feuer-cookie-daily-summary">
-				<?php $this->render_chart_meta_item('Ausgewaehlter Tag', wp_date('d.m.Y', $selected_day_ts)); ?>
-				<?php $this->render_chart_meta_item('Aufrufe', number_format_i18n((int) ($selected_day_stats['page_views'] ?? 0))); ?>
-				<?php $this->render_chart_meta_item('Sitzungen', number_format_i18n((int) ($selected_day_stats['unique_visitors'] ?? 0))); ?>
-				<?php $this->render_chart_meta_item('30-Tage Peak', number_format_i18n((int) ($selected_day_peak['value'] ?? 0)), (string) ($selected_day_peak['label'] ?? '-')); ?>
-			</div>
-			<?php $this->render_daily_area_chart($daily_series, $selected_day); ?>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Live-Traffic</p>
-						<h2>Besuche nach Datum und Uhrzeit</h2>
-						<p class="feuer-cookie-chart__subline">Letzte 48 Stunden, nur echte Seitenaufrufe ohne Bots.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('48h Summe', number_format_i18n($hourly_total)); ?>
-						<?php $this->render_chart_meta_item('Peak-Stunde', number_format_i18n((int) ($peak_hour['value'] ?? 0)), (string) ($peak_hour['label'] ?? '-')); ?>
-						<?php $this->render_chart_meta_item('Letzte Stunde', number_format_i18n((int) ($last_hour['value'] ?? 0)), (string) ($last_hour['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_hourly_area_chart($hourly_series); ?>
-			</div>
-
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Seitenverteilung</p>
-						<h2>Meistbesuchte Seiten</h2>
-						<p class="feuer-cookie-chart__subline">Top 8 Seiten innerhalb der letzten 14 Tage.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Seiten im Ranking', number_format_i18n(count($top_pages))); ?>
-						<?php $this->render_chart_meta_item('Top-Hits', number_format_i18n((int) ($top_pages[0]['hits'] ?? 0))); ?>
-						<?php $this->render_chart_meta_item('Fenster', '14 Tage'); ?>
-					</div>
-				</div>
-				<?php $this->render_page_bar_chart($top_pages); ?>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-			<div class="feuer-cookie-chart__header">
-				<div>
-					<p class="feuer-cookie-chart__eyebrow">Akquisition</p>
-					<h2>Externe Quellen und Suchmaschinen</h2>
-					<p class="feuer-cookie-chart__subline">Nur externe Verweise der letzten 30 Tage. Suchmaschinen werden separat markiert; direkte und interne Aufrufe sind ausgeschlossen.</p>
-				</div>
-				<div class="feuer-cookie-chart__meta">
-					<?php $this->render_chart_meta_item('Quellen', number_format_i18n(count($referrer_sources))); ?>
-					<?php $this->render_chart_meta_item('Top-Quelle', number_format_i18n((int) ($referrer_sources[0]['hits'] ?? 0)), (string) ($referrer_sources[0]['label'] ?? '-')); ?>
-				</div>
-			</div>
-			<?php $this->render_referrer_source_chart($referrer_sources); ?>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header"><div><p class="feuer-cookie-chart__eyebrow">Geo</p><h2>Laender mit Besuchern</h2><p class="feuer-cookie-chart__subline">Farben zeigen die relative Anzahl der Aufrufe in den letzten 30 Tagen.</p></div></div>
-				<?php $this->render_country_coverage($top_countries); ?>
-			</div>
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header"><div><p class="feuer-cookie-chart__eyebrow">Displays</p><h2>Bildschirm- und Viewportgroessen</h2><p class="feuer-cookie-chart__subline">Nur aus aktiv freigegebenem Engagement-Tracking, letzte 30 Tage.</p></div></div>
-				<?php $this->render_generic_bar_chart($screen_sizes); ?>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">IP-Ranking</p>
-						<h2>Aktive Besucher-IP-Adressen</h2>
-						<p class="feuer-cookie-chart__subline">Top 8 IP-Eintraege der letzten 14 Tage. Standardmaessig maskiert, optional vollstaendig.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('IPs im Ranking', number_format_i18n(count($top_ips))); ?>
-						<?php $this->render_chart_meta_item('Top-Hits', number_format_i18n((int) ($top_ips[0]['hits'] ?? 0))); ?>
-						<?php $this->render_chart_meta_item('Speicherung', $ip_storage_label); ?>
-					</div>
-				</div>
-				<?php $this->render_ip_bar_chart($top_ips); ?>
-			</div>
-
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Aufenthaltsdauer</p>
-						<h2>Durchschnittliche aktive Zeit je Seite</h2>
-						<p class="feuer-cookie-chart__subline">Summierte aktive Betrachtungszeit nach expliziter Statistik-Freigabe.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Seiten mit Tracking', number_format_i18n(count($engagement_pages))); ?>
-						<?php $this->render_chart_meta_item('Top-Gesamtzeit', $this->format_seconds_compact((int) ($top_engagement['total_active'] ?? 0)), $this->format_admin_path_label((string) ($top_engagement['request_path'] ?? '-'))); ?>
-						<?php $this->render_chart_meta_item('Messart', 'Summe aktiv'); ?>
-					</div>
-				</div>
-				<?php $this->render_duration_bar_chart($engagement_pages); ?>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Regionen</p>
-						<h2>Staedte und Laender</h2>
-						<p class="feuer-cookie-chart__subline">Aus CDN-/Proxy-Geo-Headern, sofern der Server diese bereitstellt.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Orte im Ranking', number_format_i18n(count($top_locations))); ?>
-						<?php $this->render_chart_meta_item('Top-Ort', number_format_i18n((int) ($top_locations[0]['hits'] ?? 0)), (string) ($top_locations[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($top_locations); ?>
-			</div>
-
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Clients</p>
-						<h2>Geraete</h2>
-						<p class="feuer-cookie-chart__subline">Desktop, Mobil und Tablet aus dem User-Agent.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Geraetetypen', number_format_i18n(count($top_devices))); ?>
-						<?php $this->render_chart_meta_item('Top-Geraet', number_format_i18n((int) ($top_devices[0]['hits'] ?? 0)), (string) ($top_devices[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($top_devices); ?>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Browser</p>
-						<h2>Browser-Verteilung</h2>
-						<p class="feuer-cookie-chart__subline">Top Browser der letzten 14 Tage ohne Bots.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Browser', number_format_i18n(count($top_browsers))); ?>
-						<?php $this->render_chart_meta_item('Top-Browser', number_format_i18n((int) ($top_browsers[0]['hits'] ?? 0)), (string) ($top_browsers[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($top_browsers); ?>
-			</div>
-
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Systeme</p>
-						<h2>Betriebssysteme</h2>
-						<p class="feuer-cookie-chart__subline">Top Betriebssysteme der letzten 14 Tage ohne Bots.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Systeme', number_format_i18n(count($top_os))); ?>
-						<?php $this->render_chart_meta_item('Top-System', number_format_i18n((int) ($top_os[0]['hits'] ?? 0)), (string) ($top_os[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($top_os); ?>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Cookie-Bestaetigungen</p>
-						<h2>Geraete mit gespeicherter Auswahl</h2>
-						<p class="feuer-cookie-chart__subline">Consent-Entscheidungen der letzten 30 Tage nach Geraetetyp.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Geraetetypen', number_format_i18n(count($consent_devices))); ?>
-						<?php $this->render_chart_meta_item('Top-Geraet', number_format_i18n((int) ($consent_devices[0]['hits'] ?? 0)), (string) ($consent_devices[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($consent_devices); ?>
-			</div>
-
-			<div class="feuer-cookie-panel feuer-cookie-panel--chart">
-				<div class="feuer-cookie-chart__header">
-					<div>
-						<p class="feuer-cookie-chart__eyebrow">Cookie-Bestaetigungen</p>
-						<h2>Browser mit gespeicherter Auswahl</h2>
-						<p class="feuer-cookie-chart__subline">Consent-Entscheidungen der letzten 30 Tage nach Browser.</p>
-					</div>
-					<div class="feuer-cookie-chart__meta">
-						<?php $this->render_chart_meta_item('Browser', number_format_i18n(count($consent_browsers))); ?>
-						<?php $this->render_chart_meta_item('Top-Browser', number_format_i18n((int) ($consent_browsers[0]['hits'] ?? 0)), (string) ($consent_browsers[0]['label'] ?? '-')); ?>
-					</div>
-				</div>
-				<?php $this->render_generic_bar_chart($consent_browsers); ?>
-			</div>
-		</div>
-
 		<div class="feuer-cookie-grid feuer-cookie-grid--two">
 			<div class="feuer-cookie-panel">
-				<h2>Tagesstatistik der letzten 14 Tage</h2>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Tag</th>
-							<th>Aufrufe</th>
-							<th>Sitzungen</th>
-							<th>Auswahl</th>
-							<th>Nur erforderlich</th>
-							<th>Blockiert</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php if ($recent_days) : ?>
-							<?php foreach ($recent_days as $day) : ?>
-								<tr>
-									<td><?php echo esc_html($day['day']); ?></td>
-									<td><?php echo esc_html((string) $day['page_views']); ?></td>
-									<td><?php echo esc_html((string) $day['unique_visitors']); ?></td>
-									<td><?php echo esc_html((string) $day['consents_accept']); ?></td>
-									<td><?php echo esc_html((string) $day['consents_decline']); ?></td>
-									<td><?php echo esc_html((string) $day['blocked_requests']); ?></td>
-								</tr>
-							<?php endforeach; ?>
-						<?php else : ?>
-							<tr><td colspan="6">Noch keine Tageswerte vorhanden.</td></tr>
-						<?php endif; ?>
-					</tbody>
-				</table>
+				<h2>Statistik & Datenqualität</h2>
+				<p><strong>Letzter Seitenaufruf:</strong> <?php echo esc_html((string) ($realtime['last_page_view'] ?? '-')); ?></p>
+				<p><strong>Letzte Einwilligung:</strong> <?php echo esc_html((string) ($realtime['last_consent'] ?? '-')); ?></p>
+				<p>Anonyme Seitenabrufe werden ohne Besucherkennzeichen zusammengefasst. Individuelle Sitzungen, Quellen und Engagement werden nur nach ausdrücklicher Freigabe von „Feuer-Cookie Statistik“ gezählt.</p>
+				<p><a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-analytics')); ?>">Statistik anzeigen</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-live')); ?>">Live Traffic</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-status')); ?>">Technik prüfen</a></p>
 			</div>
-
 			<div class="feuer-cookie-panel">
-				<h2>Top-Seiten am <?php echo esc_html(wp_date('d.m.Y', $selected_day_ts)); ?></h2>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Pfad</th>
-							<th>Aufrufe</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php if ($selected_day_pages) : ?>
-							<?php foreach ($selected_day_pages as $page) : ?>
-								<tr>
-									<td><?php echo esc_html($page['request_path']); ?></td>
-									<td><?php echo esc_html((string) $page['hits']); ?></td>
-								</tr>
-							<?php endforeach; ?>
-						<?php else : ?>
-							<tr><td colspan="2">Keine Seitenaufrufe fuer diesen Tag vorhanden.</td></tr>
-						<?php endif; ?>
-					</tbody>
-				</table>
+				<h2>SEO & Website-Audit</h2>
+				<p><strong>Kritisch:</strong> <?php echo esc_html((string) ($seo_totals['critical'] ?? '-')); ?> · <strong>Warnungen:</strong> <?php echo esc_html((string) ($seo_totals['warnings'] ?? '-')); ?></p>
+				<p><strong>Technischer Homepage-Check:</strong> <?php echo esc_html(empty($technical) ? 'Noch nicht ausgeführt' : (string) ($technical['checked_at'] ?? '-')); ?></p>
+				<p>Der lokale SEO-Score ist keine Google-Rangliste. Ladezeiten, Core Web Vitals und Indexierungsdaten von Suchmaschinen werden ohne externe Messung nicht behauptet.</p>
+				<p><a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-seo-audit')); ?>">SEO-Audit</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-analysis')); ?>">Analyse</a></p>
 			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
 			<div class="feuer-cookie-panel">
-				<h2>Autodiagnose</h2>
-				<?php if (! empty($report['generated_at'])) : ?>
-					<p><strong>Letzter Scan:</strong> <?php echo esc_html((string) $report['generated_at']); ?></p>
-					<p><strong>Modus:</strong> Nur aktive Request-Kontexte. Kommentare, normale Text-Links und rein informative URLs bleiben unberuecksichtigt.</p>
-					<p><strong>Treffer:</strong> <?php echo esc_html(number_format_i18n((int) ($report['record_count'] ?? 0))); ?></p>
-					<p><strong>Erkannte Dienste:</strong> <?php echo esc_html(implode(', ', (array) ($report['service_summary'] ?? array()))); ?></p>
-					<?php if (! empty($report['notices'])) : ?>
-						<ul class="feuer-cookie-notes">
-							<?php foreach (array_slice((array) $report['notices'], 0, 5) as $notice) : ?>
-								<li><?php echo esc_html($notice); ?></li>
-							<?php endforeach; ?>
-						</ul>
-					<?php endif; ?>
+				<h2>Cookie-Einwilligung</h2>
+				<p><strong>Revision:</strong> <?php echo esc_html((string) ($settings['consent_revision'] ?? '-')); ?> · <strong>GTM Consent Mode v2:</strong> <?php echo ! empty($settings['gtm_consent_mode']) ? 'Aktiv' : 'Aus'; ?></p>
+				<p>Das erste Fenster ist bewusst kurz. Kategorien, Dienstanbieter und ausführliche Hinweise sind über „Einstellungen“ erreichbar.</p>
+				<p><a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=general')); ?>">Banner anpassen</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=services')); ?>">Dienste bearbeiten</a></p>
+			</div>
+			<div class="feuer-cookie-panel">
+				<h2>Feuer Analytics</h2>
+				<?php if (! $this->is_feuer_analytics_sync_enabled()) : ?>
+					<p>Die optionalen Feuer-Analytics-Daten sind nicht synchronisiert. Die lokale Feuer-Cookie-Statistik funktioniert eigenständig nach Zustimmung.</p>
+				<?php elseif (! defined('FEUER_ANALYTICS_VERSION')) : ?>
+					<p>Die Synchronisierung ist eingerichtet, der externe Feuer-Analytics-Dienst ist jedoch nicht aktiv.</p>
 				<?php else : ?>
-					<p>Noch keine Diagnose vorhanden. Bitte einen Scan starten.</p>
+					<p>Feuer Analytics ist vorhanden und erhält nur die aktuell erlaubten Consent-Signale.</p>
 				<?php endif; ?>
-				<form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
-					<?php wp_nonce_field('feuer_cookie_run_diagnostics'); ?>
-					<input type="hidden" name="action" value="feuer_cookie_run_diagnostics">
-					<button type="submit" class="button button-primary">Diagnose jetzt ausfuehren</button>
-				</form>
+				<p><a class="button" href="<?php echo esc_url($this->get_settings_page_url('privacy')); ?>">Integration verwalten</a></p>
 			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel">
-				<h2>Bindung pro Seite (letzte 14 Tage)</h2>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Pfad</th>
-							<th>Aufrufe</th>
-							<th>Gesamt aktiv</th>
-							<th>Gesamtzeit</th>
-							<th>Ø aktiv</th>
-							<th>Scroll</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php if ($engagement_pages) : ?>
-							<?php foreach ($engagement_pages as $page) : ?>
-								<tr>
-									<td><?php echo esc_html($page['request_path']); ?></td>
-									<td><?php echo esc_html((string) $page['views']); ?></td>
-									<td><?php echo esc_html($this->format_seconds_compact((int) ($page['total_active'] ?? 0))); ?></td>
-									<td><?php echo esc_html($this->format_seconds_compact((int) ($page['total_duration'] ?? 0))); ?></td>
-									<td><?php echo esc_html($this->format_seconds_compact((int) ($page['avg_active_seconds'] ?? 0))); ?></td>
-									<td><?php echo esc_html((string) ($page['avg_scroll_depth'] ?? 0)); ?>%</td>
-								</tr>
-							<?php endforeach; ?>
-						<?php else : ?>
-							<tr><td colspan="6">Noch keine Engagement-Daten protokolliert.</td></tr>
-						<?php endif; ?>
-					</tbody>
-				</table>
-			</div>
-
-			<div class="feuer-cookie-panel">
-				<h2>Seitenuebergaenge (letzte 14 Tage)</h2>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Von</th>
-							<th>Zu</th>
-							<th>Anzahl</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php if ($transitions) : ?>
-							<?php foreach ($transitions as $transition) : ?>
-								<tr>
-									<td><?php echo esc_html($transition['referrer_path']); ?></td>
-									<td><?php echo esc_html($transition['request_path']); ?></td>
-									<td><?php echo esc_html((string) $transition['hits']); ?></td>
-								</tr>
-							<?php endforeach; ?>
-						<?php else : ?>
-							<tr><td colspan="3">Noch keine Seitenuebergaenge protokolliert.</td></tr>
-						<?php endif; ?>
-					</tbody>
-				</table>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-panel">
-			<h2>Letzte Ereignisse</h2>
-			<?php $this->render_events_table($recent_events); ?>
 		</div>
 		<?php
-
 		$this->render_admin_footer();
+	}
+
+	/**
+	 * Actionable analytics that explicitly separates measured traffic from inferred SEO signals.
+	 */
+	public function render_analysis_page() {
+		global $wpdb;
+		$days = isset($_GET['days']) ? absint(wp_unslash($_GET['days'])) : 30;
+		$days = in_array($days, array(7, 30, 90), true) ? $days : 30;
+		$since = wp_date('Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS);
+		$table = $this->table_sql('events');
+		$top_pages = $this->table_exists('events') ? $wpdb->get_results($wpdb->prepare(
+			"SELECT request_path AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s GROUP BY request_path ORDER BY views DESC LIMIT 12", $since
+		), ARRAY_A) : array();
+		$attribution_rows = $this->get_source_attribution_report($days);
+		$engagement = $this->get_page_engagement_rows($days, 12);
+		$seo = (array) get_option($this->seo_audit_key, array());
+		$seo_issues = array_slice(array_filter((array) ($seo['rows'] ?? array()), static function ($row) { return in_array(($row['severity'] ?? ''), array('critical', 'warning'), true); }), 0, 12);
+		$this->render_admin_header('Analyse', 'Handlungsorientierte Auswertung von Besucherverhalten, Quellen und lokalem SEO-Audit.');
+		?>
+		<div class="feuer-cookie-panel feuer-cookie-analytics-toolbar"><div><strong>Zeitraum</strong><p>Alle Besuchsdaten sind einwilligungsbasiert. Ohne Zustimmung werden sie nicht gezählt.</p></div><nav aria-label="Analysezeitraum">
+		<?php foreach (array(7, 30, 90) as $period) : ?><a class="button <?php echo $days === $period ? 'button-primary' : 'button-secondary'; ?>" href="<?php echo esc_url(add_query_arg(array('page' => 'feuer-cookie-analysis', 'days' => $period), admin_url('admin.php'))); ?>"><?php echo esc_html((string) $period); ?> Tage</a><?php endforeach; ?>
+		</nav></div>
+		<div class="feuer-cookie-grid feuer-cookie-grid--two">
+		<?php $this->render_analytics_breakdown('Meistbesuchte Seiten', $top_pages, 'label', 'views', 'sessions'); ?>
+		<?php $this->render_analytics_breakdown('Herkunftskanäle', $attribution_rows['channels'], 'label', 'visitors'); ?>
+		<?php $this->render_analytics_breakdown('Herkunftsquellen', $attribution_rows['sources'], 'label', 'visitors'); ?>
+		<?php $this->render_analytics_breakdown('UTM-Kampagnen', $attribution_rows['campaigns'], 'label', 'visitors'); ?>
+		</div>
+		<div class="feuer-cookie-panel">
+			<h2>Aufmerksamkeit pro Seite</h2>
+			<p class="description">Aktive Sekunden stammen aus Browser-Ereignissen bei sichtbar geöffneter Seite. Sie sind keine exakten Verweildauern und enthalten keine Besuche ohne Zustimmung.</p>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Seite</th><th>Aktive Sekunden gesamt</th><th>Pro Meldung</th><th>Scrolltiefe</th><th>Meldungen</th></tr></thead><tbody>
+			<?php if ($engagement) : foreach ($engagement as $item) : ?><tr><td><?php echo esc_html((string) $item['request_path']); ?></td><td><?php echo esc_html(number_format_i18n((int) $item['total_active'])); ?></td><td><?php echo esc_html((string) $item['avg_active_seconds']); ?> s</td><td><?php echo esc_html((string) $item['avg_scroll_depth']); ?> %</td><td><?php echo esc_html((string) $item['views']); ?></td></tr><?php endforeach; else : ?><tr><td colspan="5">Noch keine Aktivitätsmeldungen vorhanden.</td></tr><?php endif; ?>
+			</tbody></table></div>
+		</div>
+		<div class="feuer-cookie-panel"><h2>SEO-Prioritäten</h2>
+		<?php if (empty($seo)) : ?><p>Führen Sie zuerst einen lokalen SEO-Audit aus. Es werden keine Ergebnisse erfunden.</p>
+		<?php elseif (! $seo_issues) : ?><p>Der lokale Audit meldet derzeit keine kritischen oder warnenden Seiten; das ersetzt keine reale Google-Indexierungsprüfung.</p>
+		<?php else : ?><div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Seite</th><th>Score</th><th>Aufrufe · 30 Tage</th><th>Erste Maßnahme</th></tr></thead><tbody>
+		<?php foreach ($seo_issues as $item) : ?><tr><td><?php echo esc_html((string) ($item['title'] ?? '')); ?></td><td><?php echo esc_html((string) ($item['score'] ?? '')); ?></td><td><?php echo esc_html((string) ($item['views_30d'] ?? '0')); ?></td><td><?php echo esc_html((string) (($item['actions'][0] ?? '') ?: 'SEO-Signale prüfen')); ?><?php if (! empty($item['edit_url'])) : ?> · <a href="<?php echo esc_url((string) $item['edit_url']); ?>">Bearbeiten</a><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
+		<p><a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-seo-audit')); ?>">SEO-Bericht öffnen</a></p></div>
+		<?php $this->render_link_clicks_report($days); ?>
+		<div class="feuer-cookie-panel"><h2>Grenzen der Messung</h2><ul class="feuer-cookie-notes"><li>„Sitzungen“ sind zeitlich begrenzte pseudonyme Kennzeichen, keine eindeutigen Menschen.</li><li>Verweisende Domains sind nur verfügbar, wenn der Browser sie übermittelt; direkte Besuche, Apps und Privacy-Funktionen können die Herkunft verbergen.</li><li>Google-Suchbegriffe, Search-Console-Impressionen, Conversions und Core Web Vitals werden ohne gesonderte Datenquellen nicht gemessen. Die Absprungrate zählt nur Sitzungen mit Statistik-Einwilligung.</li><li>SEO-Empfehlungen aus WordPress-Metafeldern sind lokale Indikatoren und keine live gemessenen Ranking-Faktoren.</li></ul></div>
+		<?php
+		$this->render_admin_footer();
+	}
+
+
+	/** Aggregate internal and external link clicks from consented events only. */
+	public function render_link_clicks_report($days = 30): void {
+		global $wpdb;
+		$table = $this->table_sql('events');
+		$since = wp_date('Y-m-d H:i:s', time() - max(1, (int) $days) * DAY_IN_SECONDS);
+		$rows = (array) $wpdb->get_col($wpdb->prepare(
+			"SELECT meta_json FROM {$table} WHERE request_type = 'link_click' AND created_at >= %s ORDER BY id DESC LIMIT 5000",
+			$since
+		));
+		$counts = array();
+		foreach ($rows as $raw) {
+			$meta = json_decode((string) $raw, true);
+			if (! is_array($meta)) { continue; }
+			$type = (string) ($meta['target_type'] ?? '');
+			$target = (string) ($meta['target'] ?? '');
+			if (! in_array($type, array('internal', 'external'), true) || ! $target) { continue; }
+			$key = $type . '|' . $target;
+			$counts[$key] = ($counts[$key] ?? 0) + 1;
+		}
+		arsort($counts, SORT_NUMERIC);
+		?>
+		<div class="feuer-cookie-panel">
+			<h2>Angeklickte Links</h2>
+			<p class="description">Nur nach Statistik-Freigabe. Interne öffentliche Seitenpfade und externe Domains; keine vollständigen Links, URL-Parameter oder Formulareingaben. Maximal die letzten 5.000 Klick-Ereignisse der Periode.</p>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Ziel</th><th>Typ</th><th>Klicks</th></tr></thead><tbody>
+			<?php if (! $counts) : ?><tr><td colspan="3">Noch keine Klickereignisse gespeichert.</td></tr><?php endif; ?>
+			<?php foreach (array_slice($counts, 0, 20, true) as $key => $hits) : ?>
+			<?php [$type, $target] = explode('|', $key, 2); ?>
+			<tr><td><?php echo esc_html($target); ?></td><td><?php echo esc_html('external' === $type ? 'Externe Domain' : 'Interner Pfad'); ?></td><td><?php echo esc_html((string) $hits); ?></td></tr>
+			<?php endforeach; ?>
+			</tbody></table></div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Group only consented page views with first-session attribution.
+	 * Older, unclassified events remain in total views but are excluded here.
+	 * @param int $days Reporting period.
+	 * @return array<string,array<int,array<string,mixed>>>
+	 */
+	private function get_source_attribution_report($days = 30) {
+		global $wpdb;
+		$since = wp_date('Y-m-d H:i:s', time() - (max(1, (int) $days) * DAY_IN_SECONDS));
+		$table = $this->table_sql('events');
+		$sections = array(
+			'channels' => 'traffic_channel',
+			'sources' => 'traffic_source',
+			'campaigns' => 'traffic_campaign',
+		);
+		$result = array();
+		foreach ($sections as $key => $column) {
+			$result[$key] = (array) $wpdb->get_results($wpdb->prepare(
+				"SELECT {$column} AS label, COUNT(*) AS views, COUNT(DISTINCT session_token) AS visitors
+				FROM {$table} WHERE request_type = 'page_view' AND created_at >= %s
+				AND traffic_channel <> '' AND {$column} <> ''
+				GROUP BY {$column} ORDER BY visitors DESC, views DESC LIMIT 20",
+				$since
+			), ARRAY_A);
+			if ('channels' === $key) {
+				foreach ($result[$key] as &$row) {
+					$row['label'] = Feuer_Cookie_Attribution::channel_label($row['label'] ?? '');
+				}
+				unset($row);
+			}
+		}
+		return $result;
+	}
+
+	/** Top landing pages grouped by recorded acquisition channel, once per consented session. */
+	private function get_attribution_landing_rows($days = 30) {
+		global $wpdb;
+		$since = wp_date('Y-m-d H:i:s', time() - (max(1, (int) $days) * DAY_IN_SECONDS));
+		$table = $this->table_sql('events');
+		$rows = (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT e.traffic_channel, e.request_path, COUNT(*) AS visitors
+			FROM {$table} e JOIN (
+				SELECT MIN(id) AS first_id FROM {$table}
+				WHERE request_type = 'page_view'
+				GROUP BY session_token
+			) first_visit ON first_visit.first_id = e.id
+			WHERE e.traffic_channel <> '' AND e.created_at >= %s
+			GROUP BY e.traffic_channel, e.request_path
+			ORDER BY visitors DESC LIMIT 15",
+			$since
+		), ARRAY_A);
+		foreach ($rows as &$row) {
+			$row['label'] = Feuer_Cookie_Attribution::channel_label($row['traffic_channel'] ?? '') . ' · ' . ($row['request_path'] ?? '/');
+		}
+		unset($row);
+		return $rows;
+	}
+
+
+	/**
+	 * Country heatmap dataset based exclusively on consented page_view events.
+	 * "Sessions" count pseudonymous analytics sessions, not unique people.
+	 */
+	private function get_world_country_rows($days) {
+		global $wpdb;
+		$days = in_array((int) $days, array(7, 30, 90), true) ? (int) $days : 30;
+		$since = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
+		$table = $this->table_sql('events');
+		return (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT UPPER(country_code) AS code, COUNT(*) AS views,
+			 COUNT(DISTINCT session_token) AS sessions
+			 FROM {$table} WHERE request_type = 'page_view' AND consent_state = 'configured'
+			 AND is_robot = 0 AND created_at >= %s
+			 GROUP BY UPPER(country_code) ORDER BY sessions DESC, views DESC",
+			$since
+		), ARRAY_A);
+	}
+
+	/** Admin country map, no third-party requests or client geolocation. */
+	public function render_world_map_page() {
+		if (! current_user_can('manage_options')) { wp_die('Keine Berechtigung.'); }
+		$days = isset($_GET['days']) ? absint(wp_unslash($_GET['days'])) : 30;
+		$days = in_array($days, array(7, 30, 90), true) ? $days : 30;
+		$rows = $this->get_world_country_rows($days);
+		$country_rows = array();
+		$unknown = array('sessions' => 0, 'views' => 0);
+		foreach ($rows as $row) {
+			$code = $this->sanitize_country_filter($row['code'] ?? '');
+			if (! $code) {
+				$unknown['sessions'] += (int) ($row['sessions'] ?? 0);
+				$unknown['views'] += (int) ($row['views'] ?? 0);
+				continue;
+			}
+			$country_rows[] = array(
+				'code' => $code,
+				'name' => $this->country_name_from_code($code),
+				'sessions' => (int) ($row['sessions'] ?? 0),
+				'views' => (int) ($row['views'] ?? 0),
+			);
+		}
+		$country_map = array();
+		foreach ($country_rows as $row) { $country_map[$row['code']] = $row; }
+		$from = wp_date('Y-m-d', time() - ($days * DAY_IN_SECONDS));
+		$to = current_time('Y-m-d');
+		$base = admin_url('admin.php');
+		$this->render_admin_header('Weltkarte', 'Geografische Verteilung der Sitzungen mit Statistik-Einwilligung.');
+		?>
+		<div class="feuer-cookie-panel feuer-world-panel">
+			<div class="feuer-world-header">
+				<div><h2>Besucher nach Land</h2><p>Farbstufen zeigen die Anzahl der erfassten Sitzungen. Auf ein Land klicken, um die Besucher-Ereignisse gefiltert anzuzeigen.</p></div>
+				<nav aria-label="Zeitraum der Weltkarte">
+				<?php foreach (array(7, 30, 90) as $period) : ?>
+					<a class="button <?php echo $period === $days ? 'button-primary' : 'button-secondary'; ?>" href="<?php echo esc_url(add_query_arg(array('page'=>'feuer-cookie-world','days'=>$period), $base)); ?>"><?php echo esc_html((string) $period); ?> Tage</a>
+				<?php endforeach; ?>
+				</nav>
+			</div>
+			<div class="feuer-world-map-shell" data-feuer-world-map
+			 data-rows="<?php echo esc_attr(wp_json_encode($country_map)); ?>"
+			 data-link-base="<?php echo esc_url($base); ?>"
+			 data-date-from="<?php echo esc_attr($from); ?>" data-date-to="<?php echo esc_attr($to); ?>">
+				<p class="feuer-world-map-controls"><button type="button" class="button" data-feuer-world-zoom aria-pressed="false">Karte vergrößern</button></p>
+				<div class="feuer-world-map-scroll">
+				<?php
+				$svg_file = FEUER_COOKIE_PATH . 'assets/maps/world-countries.svg';
+				if (is_file($svg_file)) {
+					// Bundled static SVG generated from Natural Earth public-domain boundaries.
+					echo file_get_contents($svg_file); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+				} else { echo '<p>Die lokale Weltkarte fehlt.</p>'; }
+				?>
+				</div>
+				<p class="feuer-world-tooltip" data-feuer-world-info aria-live="polite">Land auswählen oder mit der Tastatur fokussieren.</p>
+			</div>
+			<div class="feuer-world-legend" aria-label="Skala der Sitzungen">
+				<span><i class="feuer-world-legend__empty"></i>Keine Daten</span>
+				<span><i class="feuer-world-legend__1"></i>Wenig</span>
+				<span><i class="feuer-world-legend__2"></i></span>
+				<span><i class="feuer-world-legend__3"></i></span>
+				<span><i class="feuer-world-legend__4"></i></span>
+				<span><i class="feuer-world-legend__5"></i>Viel</span>
+			</div>
+			<?php if (empty($country_rows)) : ?>
+				<p class="notice notice-warning inline">Noch keine Besucher mit bekanntem Land. Prüfen Sie die Statistik-Einwilligung und ob der Webserver einen vertrauenswürdigen GeoIP-Ländercode bereitstellt.</p>
+			<?php endif; ?>
+			<?php if ($unknown['views']) : ?>
+				<p class="description">Unbekanntes Land: <?php echo esc_html(number_format_i18n($unknown['views'])); ?> Seitenaufrufe. Diese Ereignisse können keiner Landesfläche zugeordnet werden. Kein automatischer Länder-Rückschluss aus Browser-Sprache oder IP-Speicherung.</p>
+			<?php endif; ?>
+		</div>
+		<div class="feuer-cookie-panel">
+			<h2>Besuche nach Land</h2>
+			<p class="description">Sitzungen sind keine eindeutigen Personen. Karte und Tabelle berücksichtigen ausschließlich einwilligungsbasierte Seitenaufrufe.</p>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Land</th><th>Sitzungen</th><th>Seitenaufrufe</th><th></th></tr></thead><tbody>
+			<?php foreach ($country_rows as $row) :
+				$url = add_query_arg(array('page'=>'feuer-cookie-visitors','country'=>$row['code'],'from'=>$from,'to'=>$to), $base);
+			?>
+				<tr><td><?php echo esc_html($row['name']); ?> (<?php echo esc_html($row['code']); ?>)</td><td><?php echo esc_html(number_format_i18n($row['sessions'])); ?></td><td><?php echo esc_html(number_format_i18n($row['views'])); ?></td><td><a href="<?php echo esc_url($url); ?>">Besucher anzeigen</a></td></tr>
+			<?php endforeach; ?>
+			<?php if (empty($country_rows)) : ?><tr><td colspan="4">Noch keine Länderstatistik vorhanden.</td></tr><?php endif; ?>
+			</tbody></table></div>
+		</div>
+		<?php
+		$this->render_admin_footer();
+	}
+
+	/**
+	 * Summary above the visitor list when a country is selected.
+	 */
+	private function render_selected_country_report($filters) {
+		global $wpdb;
+		$code = $this->sanitize_country_filter($filters['country'] ?? '');
+		if (! $code) { return; }
+		$table = $this->table_sql('events');
+		$where = array('country_code = %s', "consent_state = 'configured'", 'is_robot = 0');
+		$args = array($code);
+		if (! empty($filters['from'])) { $where[] = 'created_at >= %s'; $args[] = $filters['from'] . ' 00:00:00'; }
+		if (! empty($filters['to'])) { $where[] = 'created_at <= %s'; $args[] = $filters['to'] . ' 23:59:59'; }
+		$where_sql = implode(' AND ', $where);
+		$stats = (array) $wpdb->get_row($wpdb->prepare(
+			"SELECT COUNT(DISTINCT CASE WHEN request_type='page_view' THEN session_token END) AS sessions,
+			SUM(CASE WHEN request_type='page_view' THEN 1 ELSE 0 END) AS views,
+			SUM(CASE WHEN request_type='link_click' THEN 1 ELSE 0 END) AS clicks
+			FROM {$table} WHERE {$where_sql}", $args
+		), ARRAY_A);
+		$top_pages = (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT request_path, COUNT(*) AS views FROM {$table} WHERE {$where_sql}
+			AND request_type='page_view' GROUP BY request_path ORDER BY views DESC LIMIT 10", $args
+		), ARRAY_A);
+		$sources = (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT traffic_source, COUNT(DISTINCT session_token) AS sessions FROM {$table} WHERE {$where_sql}
+			AND request_type='page_view' GROUP BY traffic_source ORDER BY sessions DESC LIMIT 8", $args
+		), ARRAY_A);
+		$engagement_rows = (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT meta_json FROM {$table} WHERE {$where_sql} AND request_type='page_engagement' ORDER BY id DESC LIMIT 5000", $args
+		), ARRAY_A);
+		$active_seconds = 0;
+		foreach ($engagement_rows as $row) {
+			$meta = json_decode((string) ($row['meta_json'] ?? ''), true);
+			if (is_array($meta)) { $active_seconds += min(90, max(0, (int) ($meta['active_seconds'] ?? 0))); }
+		}
+		?>
+		<div class="feuer-cookie-panel">
+			<h2>Land: <?php echo esc_html($this->country_name_from_code($code)); ?> (<?php echo esc_html($code); ?>)</h2>
+			<p><a href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-world')); ?>">← Zur Weltkarte</a></p>
+			<p><strong>Sitzungen:</strong> <?php echo esc_html(number_format_i18n((int) ($stats['sessions'] ?? 0))); ?> &nbsp; <strong>Seitenaufrufe:</strong> <?php echo esc_html(number_format_i18n((int) ($stats['views'] ?? 0))); ?> &nbsp; <strong>Link-Klicks:</strong> <?php echo esc_html(number_format_i18n((int) ($stats['clicks'] ?? 0))); ?> &nbsp; <strong>Aktive Zeit (Stichprobe):</strong> <?php echo esc_html($this->format_seconds_compact($active_seconds)); ?></p>
+			<h3>Herkunftsquellen</h3>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Quelle</th><th>Sitzungen</th></tr></thead><tbody>
+			<?php foreach ($sources as $source) : ?><tr><td><?php echo esc_html((string) ($source['traffic_source'] ?: 'Direkt / Unbekannt')); ?></td><td><?php echo esc_html(number_format_i18n((int) $source['sessions'])); ?></td></tr><?php endforeach; ?>
+			<?php if (empty($sources)) : ?><tr><td colspan="2">Keine Quellen vorhanden.</td></tr><?php endif; ?>
+			</tbody></table></div>
+			<h3>Beliebte Seiten aus diesem Land</h3>
+			<div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Seite</th><th>Aufrufe</th></tr></thead><tbody>
+			<?php foreach ($top_pages as $row) : ?><tr><td><?php echo esc_html((string) $row['request_path']); ?></td><td><?php echo esc_html(number_format_i18n((int) $row['views'])); ?></td></tr><?php endforeach; ?>
+			<?php if (empty($top_pages)) : ?><tr><td colspan="2">Keine Seitenaufrufe im gewählten Zeitraum.</td></tr><?php endif; ?>
+			</tbody></table></div>
+		</div>
+		<?php
 	}
 
 	/**
@@ -4828,23 +6304,101 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return void
 	 */
+	/**
+	 * Consent funnel: anonymous banner displays and recorded decisions.
+	 *
+	 * @param int $days Period in days.
+	 * @return array<string,int>
+	 */
+	private function get_consent_funnel($days) {
+		global $wpdb;
+		$days      = max(1, (int) $days);
+		$since     = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
+		$since_day = wp_date('Y-m-d', time() - ($days * DAY_IN_SECONDS));
+		$funnel    = array('shown' => 0, 'accept_all' => 0, 'custom' => 0, 'necessary' => 0);
+		if ($this->table_exists('daily_stats')) {
+			$stats = $this->table_sql('daily_stats');
+			$funnel['shown'] = (int) $wpdb->get_var($wpdb->prepare("SELECT COALESCE(SUM(banner_views), 0) FROM {$stats} WHERE day >= %s", $since_day));
+		}
+		$events = $this->table_sql('events');
+		$rows = (array) $wpdb->get_results($wpdb->prepare(
+			"SELECT request_type, COUNT(*) AS total FROM {$events}
+			WHERE request_type IN ('consent_accept_all', 'consent_custom', 'consent_service_allow', 'consent_necessary') AND created_at >= %s
+			GROUP BY request_type",
+			$since
+		), ARRAY_A);
+		foreach ($rows as $row) {
+			$type  = (string) ($row['request_type'] ?? '');
+			$total = (int) ($row['total'] ?? 0);
+			if ('consent_accept_all' === $type) {
+				$funnel['accept_all'] += $total;
+			} elseif ('consent_necessary' === $type) {
+				$funnel['necessary'] += $total;
+			} else {
+				$funnel['custom'] += $total;
+			}
+		}
+		return $funnel;
+	}
+
+	/**
+	 * Render the consent funnel as one horizontal bar per step.
+	 *
+	 * @param array<string,int> $funnel Funnel values.
+	 * @param int               $days   Period.
+	 * @return void
+	 */
+	private function render_consent_funnel_panel($funnel, $days) {
+		$shown     = (int) ($funnel['shown'] ?? 0);
+		$decisions = (int) $funnel['accept_all'] + (int) $funnel['custom'] + (int) $funnel['necessary'];
+		$base      = max($shown, $decisions, 1);
+		$steps     = array(
+			array('Banner angezeigt', $shown, '#64748b'),
+			array('Alle akzeptiert', (int) $funnel['accept_all'], '#15803d'),
+			array('Eigene Auswahl', (int) $funnel['custom'], '#1d4ed8'),
+			array('Nur notwendige', (int) $funnel['necessary'], '#b45309'),
+			array('Ohne Entscheidung', max(0, $shown - $decisions), '#cbd5e1'),
+		);
+		?>
+		<div class="feuer-cookie-panel feuer-cookie-funnel">
+			<h2>Einwilligungen · <?php echo esc_html((string) (int) $days); ?> Tage</h2>
+			<p class="description">Anzeigen des Banners werden anonym als Tagessumme gezählt (ab Version 1.27.32). Zustimmungsquote: <strong><?php echo esc_html($shown > 0 ? (int) round(100 * ((int) $funnel['accept_all'] + (int) $funnel['custom']) / $shown) . ' %' : '–'); ?></strong> der Anzeigen.</p>
+			<div class="feuer-cookie-funnel__rows">
+				<?php foreach ($steps as $step) : ?>
+					<div class="feuer-cookie-funnel__row" style="display:grid;grid-template-columns:150px 1fr 64px;align-items:center;gap:12px;margin:6px 0;">
+						<span><?php echo esc_html($step[0]); ?></span>
+						<span style="background:#f1f5f9;border-radius:4px;height:14px;display:block;"><span style="display:block;height:14px;border-radius:4px;width:<?php echo esc_attr((string) round(100 * $step[1] / $base, 1)); ?>%;background:<?php echo esc_attr($step[2]); ?>;"></span></span>
+						<strong style="text-align:right;"><?php echo esc_html(number_format_i18n($step[1])); ?></strong>
+					</div>
+				<?php endforeach; ?>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Alte Statistik-Seite (bis 1.27.32).
+	 *
+	 * @deprecated 2.0.0 Ersetzt durch Feuer_Cookie_Stats_Dashboard::render_page(). Bleibt für Fremdcode erhalten.
+	 * @return void
+	 */
 	public function render_analytics_page() {
 		global $wpdb;
 
 		$days = isset($_GET['days']) ? absint(wp_unslash($_GET['days'])) : 30;
 		$days = in_array($days, array(7, 30, 90), true) ? $days : 30;
-		$since = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$table = $this->table_sql('events');
 		$totals = $wpdb->get_row(
 			$wpdb->prepare(
 				"SELECT COUNT(*) AS page_views, COUNT(DISTINCT session_token) AS visitors,
-				COUNT(DISTINCT request_path) AS pages, COUNT(DISTINCT CASE WHEN referrer_path <> '' THEN session_token END) AS referred_visitors
+				COUNT(DISTINCT request_path) AS pages, COUNT(DISTINCT CASE WHEN referrer_path <> '' OR traffic_campaign <> '' OR traffic_channel NOT IN ('', 'direct') THEN session_token END) AS referred_visitors
 				FROM {$table} WHERE request_type = 'page_view' AND created_at >= %s",
 				$since
 			),
 			ARRAY_A
 		);
-		$previous_since = wp_date('Y-m-d H:i:s', current_time('timestamp') - ((2 * $days) * DAY_IN_SECONDS));
+		$previous_since = wp_date('Y-m-d H:i:s', time() - ((2 * $days) * DAY_IN_SECONDS));
 		$previous_totals = $wpdb->get_row(
 			$wpdb->prepare(
 				"SELECT COUNT(*) AS page_views, COUNT(DISTINCT session_token) AS visitors
@@ -4913,12 +6467,31 @@ class Feuer_Cookie_Plugin {
 			'feuer_cookie_export_analytics'
 		);
 
+		$session_depth = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT COUNT(*) AS sessions, COALESCE(SUM(CASE WHEN views = 1 THEN 1 ELSE 0 END), 0) AS single_page
+				FROM (SELECT session_token, COUNT(*) AS views FROM {$table}
+					WHERE request_type = 'page_view' AND created_at >= %s GROUP BY session_token) AS per_session",
+				$since
+			),
+			ARRAY_A
+		);
+		$bounce_sessions = (int) ($session_depth['sessions'] ?? 0);
+		$bounce_rate = $bounce_sessions > 0 ? (int) round(100 * (int) ($session_depth['single_page'] ?? 0) / $bounce_sessions) : 0;
+		$funnel = $this->get_consent_funnel($days);
+		$attribution_rows = $this->get_source_attribution_report($days);
+		$landing_rows = $this->get_attribution_landing_rows($days);
+		$engagement_rows = $this->get_page_engagement_rows($days, 1000);
+		$total_active_seconds = array_sum(array_map(static function ($row) { return (int) ($row['total_active'] ?? 0); }, $engagement_rows));
+		$total_engagement_reports = array_sum(array_map(static function ($row) { return (int) ($row['views'] ?? 0); }, $engagement_rows));
+		$engagement_limit_notice = 'Aktivitätsauswertung nutzt die letzten 4.000 Ereignisse im gewählten Zeitraum und kann bei großem Traffic unvollständig sein.';
 		$this->render_admin_header('Statistik', 'Einwilligungsbasierte Reichweitenmessung mit pseudonymisierten Sitzungen und aggregierten Berichten.');
+		$this->render_aggregate_traffic_panel($days);
 		?>
 		<div class="feuer-cookie-panel feuer-cookie-analytics-toolbar">
 			<div>
 				<strong>Zeitraum</strong>
-				<span>Die Erfassung läuft nur nach Freigabe von „Feuer-Cookie Statistik“.</span>
+				<span>Die folgenden Detailzahlen zu Sitzungen, Quellen und Engagement erfordern eine Statistik-Freigabe; die aggregierten Browser- und Robot-Abrufe oben nicht.</span>
 			</div>
 			<nav aria-label="Statistikzeitraum">
 				<?php foreach (array(7 => '7 Tage', 30 => '30 Tage', 90 => '90 Tage') as $period => $label) : ?>
@@ -4928,38 +6501,84 @@ class Feuer_Cookie_Plugin {
 			</nav>
 		</div>
 
+
+		<p><a class="button button-secondary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-world&days=' . $days)); ?>"><span class="dashicons dashicons-admin-site-alt3" aria-hidden="true" style="vertical-align:text-bottom"></span> Weltkarte nach Land</a></p>
 		<div class="feuer-cookie-grid feuer-cookie-grid--cards feuer-cookie-analytics-kpis">
 			<?php $this->render_stat_card('Seitenaufrufe', number_format_i18n((int) ($totals['page_views'] ?? 0)), $this->get_analytics_delta_hint((int) ($totals['page_views'] ?? 0), (int) ($previous_totals['page_views'] ?? 0))); ?>
 			<?php $this->render_stat_card('Besucher-Sitzungen', number_format_i18n((int) ($totals['visitors'] ?? 0)), '30-Minuten-Sitzungen · ' . $this->get_analytics_delta_hint((int) ($totals['visitors'] ?? 0), (int) ($previous_totals['visitors'] ?? 0))); ?>
 			<?php $this->render_stat_card('Seiten', number_format_i18n((int) ($totals['pages'] ?? 0)), 'Unterschiedliche Seitenpfade.'); ?>
-			<?php $this->render_stat_card('Mit Herkunft', number_format_i18n((int) ($totals['referred_visitors'] ?? 0)), 'Sitzungen mit externer Herkunftsdomain.'); ?>
+			<?php $this->render_stat_card('Absprungrate', $bounce_sessions > 0 ? $bounce_rate . ' %' : '–', 'Anteil der Sitzungen mit nur einem Seitenaufruf.'); ?>
+			<?php $this->render_stat_card('Mit Quelle / Kampagne', number_format_i18n((int) ($totals['referred_visitors'] ?? 0)), 'Sitzungen mit externer Herkunftsdomain oder UTM-Kampagne.'); ?>
+			<?php $this->render_stat_card('Aktive Zeit (Stichprobe)', $this->format_seconds_compact($total_active_seconds), $engagement_limit_notice); ?>
+			<?php $this->render_stat_card('Aktivitätsmeldungen', number_format_i18n($total_engagement_reports), 'Keine eindeutigen Seitenaufrufe; mehr als ein Ereignis pro Seite möglich.'); ?>
 		</div>
+
+		<?php $this->render_consent_funnel_panel($funnel, $days); ?>
 
 		<?php if (empty($totals['page_views'])) : ?>
 			<div class="feuer-cookie-panel feuer-cookie-analytics-empty">
 				<h2>Noch keine Statistikdaten</h2>
-				<p>Besucher werden erst gezählt, wenn sie im Cookie-Fenster „Feuer-Cookie Statistik“ ausdrücklich freigeben. Die Freigabe lässt sich jederzeit über das Cookie-Symbol ändern.</p>
+				<p>Noch keine Sitzungsdaten mit Statistik-Einwilligung. Die anonymen Seitenabrufe und Suchroboter stehen separat oben; eine individuelle Sitzung wird erst nach einer Statistik-Freigabe erfasst.</p>
 				<a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=services')); ?>">Statistik-Dienst prüfen</a>
 			</div>
 		<?php else : ?>
 			<div class="feuer-cookie-grid feuer-cookie-grid--two">
 				<?php $this->render_analytics_trend($daily); ?>
 				<?php $this->render_analytics_breakdown('Beliebte Seiten', $top_pages, 'label', 'views', 'visitors'); ?>
-				<?php $this->render_analytics_breakdown('Externe Herkunftsdomains', $sources, 'label', 'visitors'); ?>
+				<?php $this->render_analytics_breakdown('Herkunftskanäle', $attribution_rows['channels'], 'label', 'visitors'); ?>
+				<?php $this->render_analytics_breakdown('Herkunftsquellen', $attribution_rows['sources'], 'label', 'visitors'); ?>
+				<?php $this->render_analytics_breakdown('UTM-Kampagnen', $attribution_rows['campaigns'], 'label', 'visitors'); ?>
+				<?php $this->render_analytics_breakdown('Einstiegsseiten nach Kanal', $landing_rows, 'label', 'visitors'); ?>
 				<?php $this->render_analytics_breakdown('Geräte', $devices, 'label', 'visitors'); ?>
 				<?php $this->render_analytics_breakdown('Browser', $browsers, 'label', 'visitors'); ?>
 				<?php $this->render_analytics_breakdown('Betriebssysteme', $systems, 'label', 'visitors'); ?>
+				<div class="feuer-cookie-panel"><h2>Seiten mit Aktivität</h2><p class="description">Aktive Sekunden aus den letzten protokollierten Ereignissen; kein vollständiger Page-Time-Bericht.</p><div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Seite</th><th>Aktive Zeit</th><th>Ø Scrolltiefe</th><th>Meldungen</th></tr></thead><tbody><?php foreach (array_slice($engagement_rows, 0, 10) as $item) : ?><tr><td><?php echo esc_html((string) ($item['request_path'] ?? '')); ?></td><td><?php echo esc_html($this->format_seconds_compact((int) ($item['total_active'] ?? 0))); ?></td><td><?php echo esc_html((int) ($item['avg_scroll_depth'] ?? 0) . ' %'); ?></td><td><?php echo esc_html((string) ($item['views'] ?? 0)); ?></td></tr><?php endforeach; ?></tbody></table></div></div>
 			</div>
 		<?php endif; ?>
+
+		<?php $this->render_link_clicks_report($days); ?>
+
+		<div class="feuer-cookie-panel feuer-cookie-utm-builder" data-feuer-utm-builder>
+			<h2>UTM-Kampagnenlink erstellen</h2>
+			<p>Verwenden Sie solche Links in Instagram-Bio, Stories, Beiträgen oder Flyern. Die Auswertung erfolgt ausschließlich nach Statistik-Einwilligung. Es werden keine personenbezogenen Parameter erzeugt.</p>
+			<div class="feuer-cookie-utm-builder__fields">
+				<label><strong>Zielseite</strong>
+					<select data-feuer-utm-page>
+						<option value="<?php echo esc_url(home_url('/mitglied-werden/')); ?>">Mitglied werden</option>
+						<option value="<?php echo esc_url(home_url('/jugendfeuerwehr/')); ?>">Jugendfeuerwehr</option>
+						<option value="<?php echo esc_url(home_url('/minifeuerwehr/')); ?>">Minifeuerwehr</option>
+						<option value="<?php echo esc_url(home_url('/foerderverein/')); ?>">Förderverein</option>
+						<option value="<?php echo esc_url(home_url('/')); ?>">Startseite</option>
+					</select>
+				</label>
+				<label><strong>Quelle (utm_source)</strong><input type="text" data-feuer-utm-source value="instagram" maxlength="64" autocapitalize="off" spellcheck="false"></label>
+				<label><strong>Medium (utm_medium)</strong><input type="text" data-feuer-utm-medium value="social" maxlength="48" autocapitalize="off" spellcheck="false"></label>
+				<label><strong>Kampagne (utm_campaign)</strong><input type="text" data-feuer-utm-campaign value="mitglied_werden_2026" maxlength="96" autocapitalize="off" spellcheck="false"></label>
+			</div>
+			<p><button class="button button-primary" type="button" data-feuer-utm-generate>Link erstellen</button></p>
+			<label><strong>Fertiger Link</strong><input type="text" class="large-text" readonly data-feuer-utm-result aria-label="UTM-Kampagnenlink"></label>
+			<p><button class="button" type="button" data-feuer-utm-copy>Link kopieren</button> <span data-feuer-utm-status role="status" aria-live="polite"></span></p>
+		</div>
 
 		<div class="feuer-cookie-panel feuer-cookie-analytics-privacy">
 			<h2>Datensparsame Erfassung</h2>
 			<ul class="feuer-cookie-notes">
-				<li>Keine Aufzeichnung vor ausdrücklicher Statistik-Freigabe; Widerruf stoppt die Erfassung sofort.</li>
+				<li>Individuelle Sitzungen und Engagement nur nach Statistik-Freigabe; anonyme, nicht zuordenbare Gesamt-Aufrufzähler laufen getrennt ohne Cookie/Session-ID.</li>
 				<li>Eingeloggte Nutzer und erkannte Bots werden nicht als Besucher gezählt.</li>
-				<li>Keine IP-Adresse, vollständige URL, Query-Parameter oder rohen Browser-Kennungen in Statistik-Ereignissen.</li>
+				<?php $feuer_cookie_ip_mode = (string) ($this->get_settings()['visitor_ip_mode'] ?? 'masked'); ?>
+				<li><?php
+				if ('full' === $feuer_cookie_ip_mode) {
+					echo esc_html('IP-Adresse: vollständig, nur nach Statistik-Einwilligung, Entfernung aus den Ereignissen nach sieben Tagen.');
+				} elseif ('masked' === $feuer_cookie_ip_mode) {
+					echo esc_html('IP-Adresse: gekürzt (/24 IPv4, /48 IPv6), nur nach Statistik-Einwilligung, Entfernung aus den Ereignissen nach sieben Tagen.');
+				} else {
+					echo esc_html('IP-Adresse: wird in Statistik-Ereignissen nicht gespeichert.');
+				}
+				?> Keine vollständige URL, Query-Parameter oder rohen Browser-Kennungen in Statistik-Ereignissen. Es werden nur geprüfte UTM-Labels und die externe Herkunftsdomain gespeichert.</li>
+				<li>Kanäle und Kampagnen basieren auf dem ersten Seitenaufruf je 30-Minuten-Sitzung. Die Messung beginnt erst mit gültiger Statistik-Einwilligung; ältere Daten enthalten diese Dimension nicht.</li>
+				<li>Fehlender Referer bedeutet nicht zwingend einen bewusst direkten Aufruf: Browser und Apps können die Herkunft unterdrücken. Tracking-Pixel oder Click-IDs werden nicht verwendet.</li>
 				<li>Besuchersitzungen werden über ein zufälliges, serverseitig gehashtes 30-Minuten-Kennzeichen gezählt.</li>
-				<li>Rohdaten werden nach 90 Tagen automatisch gelöscht.</li>
+				<li>Statistik-Rohdaten werden nach <?php echo esc_html((string) max(30, min(365, (int) ($this->get_settings()['analytics_retention_days'] ?? 90)))); ?> Tagen per WP-Cron zur Löschung vorgemerkt.</li>
 			</ul>
 		</div>
 		<?php
@@ -5035,7 +6654,7 @@ class Feuer_Cookie_Plugin {
 					<?php foreach ($rows as $row) : ?>
 						<?php $value = (int) ($row[ $value_key ] ?? 0); ?>
 						<li>
-							<div class="feuer-cookie-analytics-list__row"><span><?php echo esc_html((string) ($row[ $label_key ] ?? '')); ?><?php if ($secondary_key) : ?><small><?php echo esc_html(number_format_i18n((int) ($row[ $secondary_key ] ?? 0))); ?> Sitzungen</small><?php endif; ?></span><strong><?php echo esc_html(number_format_i18n($value)); ?></strong></div>
+							<div class="feuer-cookie-analytics-list__row"><span><?php echo esc_html((string) ($row[ $label_key ] ?? '')); ?><?php if ($secondary_key) : ?><small><?php echo esc_html(number_format_i18n((int) ($row[ $secondary_key ] ?? 0))); ?> <?php echo 1 === (int) ($row[ $secondary_key ] ?? 0) ? 'Sitzung' : 'Sitzungen'; ?></small><?php endif; ?></span><strong><?php echo esc_html(number_format_i18n($value)); ?></strong></div>
 							<div class="feuer-cookie-analytics-list__track"><span style="width: <?php echo esc_attr((string) max(2, (int) round(($value / $max) * 100))); ?>%"></span></div>
 						</li>
 					<?php endforeach; ?>
@@ -5053,12 +6672,22 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function render_visitors_page() {
+		if ('raw' !== sanitize_key((string) wp_unslash($_GET['view'] ?? ''))) {
+			(new Feuer_Cookie_Visitor_Explorer())->render();
+			return;
+		}
+		// Raw audit/event log remains accessible via Besucher -> Rohereignisse.
 		$this->render_admin_header('Besucher', 'Rohdaten der letzten Sitzungen, Aufrufe und Consent-Entscheidungen.');
 		$filters = $this->get_visitor_filters_from_request();
+		if (empty($filters['country'])) { $this->render_aggregate_traffic_panel(30); }
 		$accepted_visitors = $this->get_consent_visitor_rows(array('consent_accept_all', 'consent_custom', 'consent_service_allow'), 80);
 		$necessary_visitors = $this->get_consent_visitor_rows(array('consent_necessary'), 80);
 		$audit_events = $this->get_consent_audit_rows(80);
 		$events = $this->get_filtered_event_rows($filters, 200);
+		if (! empty($filters['country'])) {
+			$this->render_selected_country_report($filters);
+		}
+
 		$export_url = wp_nonce_url(
 			add_query_arg(array_merge(array('action' => 'feuer_cookie_export_events'), $filters), admin_url('admin-post.php')),
 			'feuer_cookie_export_events'
@@ -5088,13 +6717,13 @@ class Feuer_Cookie_Plugin {
 							<option value="" <?php selected($filters['consent'], ''); ?>>Alle</option>
 							<option value="optional" <?php selected($filters['consent'], 'optional'); ?>>Optionale Freigabe</option>
 							<option value="necessary" <?php selected($filters['consent'], 'necessary'); ?>>Nur erforderlich</option>
-							<option value="deleted" <?php selected($filters['consent'], 'deleted'); ?>>Geloescht</option>
+							<option value="deleted" <?php selected($filters['consent'], 'deleted'); ?>>Gelöscht</option>
 							<option value="page_view" <?php selected($filters['consent'], 'page_view'); ?>>Seitenaufrufe</option>
 							<option value="engagement" <?php selected($filters['consent'], 'engagement'); ?>>Engagement</option>
 						</select>
 					</p>
 					<p>
-						<label for="feuer_cookie_robot"><strong>Robots</strong></label><br>
+						<label for="feuer_cookie_robot"><strong>Robots (Rohereignisse)</strong></label><br>
 						<select id="feuer_cookie_robot" name="robot">
 							<option value="" <?php selected($filters['robot'], ''); ?>>Alle</option>
 							<option value="0" <?php selected($filters['robot'], '0'); ?>>Nur Besucher</option>
@@ -5102,15 +6731,19 @@ class Feuer_Cookie_Plugin {
 						</select>
 					</p>
 					<p>
-						<label for="feuer_cookie_ip"><strong>IP enthaelt</strong></label><br>
+						<label for="feuer_cookie_ip"><strong>IP enthält</strong></label><br>
 						<input type="text" id="feuer_cookie_ip" name="ip" value="<?php echo esc_attr($filters['ip']); ?>" class="regular-text">
 					</p>
 					<p>
-						<label for="feuer_cookie_path"><strong>Pfad enthaelt</strong></label><br>
+						<label for="feuer_cookie_path"><strong>Pfad enthält</strong></label><br>
 						<input type="text" id="feuer_cookie_path" name="path" value="<?php echo esc_attr($filters['path']); ?>" class="regular-text">
 					</p>
 					<p>
-						<label for="feuer_cookie_device"><strong>Geraet</strong></label><br>
+						<label for="feuer_cookie_country"><strong>Land (ISO-2)</strong></label><br>
+						<input type="text" id="feuer_cookie_country" name="country" value="<?php echo esc_attr($filters['country']); ?>" placeholder="z. B. DE" maxlength="2" pattern="[A-Za-z]{2}" class="small-text" autocapitalize="characters">
+					</p>
+					<p>
+						<label for="feuer_cookie_device"><strong>Gerät</strong></label><br>
 						<input type="text" id="feuer_cookie_device" name="device" value="<?php echo esc_attr($filters['device']); ?>" class="regular-text">
 					</p>
 					<p>
@@ -5120,7 +6753,7 @@ class Feuer_Cookie_Plugin {
 				</div>
 				<p>
 					<button type="submit" class="button button-primary">Filter anwenden</button>
-					<a class="button button-secondary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-visitors')); ?>">Zuruecksetzen</a>
+					<a class="button button-secondary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-visitors')); ?>">Zurücksetzen</a>
 					<a class="button button-secondary" href="<?php echo esc_url($export_url); ?>">CSV exportieren</a>
 					<a class="button button-secondary" href="<?php echo esc_url($json_export_url); ?>">JSON exportieren</a>
 				</p>
@@ -5128,6 +6761,7 @@ class Feuer_Cookie_Plugin {
 		</div>
 		<?php
 
+		if (empty($filters['country'])) {
 		echo '<div class="feuer-cookie-grid feuer-cookie-grid--two">';
 		echo '<div class="feuer-cookie-panel">';
 		echo '<h2>Besucher mit optionaler Freigabe</h2>';
@@ -5143,6 +6777,7 @@ class Feuer_Cookie_Plugin {
 		echo '<h2>Consent Audit Trail</h2>';
 		$this->render_events_table($audit_events);
 		echo '</div>';
+		}
 
 		echo '<div class="feuer-cookie-panel">';
 		echo '<h2>Gefilterte Ereignisse</h2>';
@@ -5157,109 +6792,32 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function render_status_page() {
-		$this->render_admin_header('Cookie-Status', 'Technischer Status der Consent-Funktionen und der optionalen Statistik.');
-		?>
-		<div class="feuer-cookie-panel"><p><strong>Cookie-Consent:</strong> aktiv</p><p><strong>Externe Dienste:</strong> werden entsprechend der Auswahl blockiert oder freigegeben.</p><p><strong>Lokale Statistik:</strong> zählt Besuche nur nach ausdrücklicher Freigabe durch den jeweiligen Besucher; IP-Adressen und vollständige URLs werden nicht in Statistikereignissen gespeichert.</p><p><a class="button button-primary" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-analytics')); ?>">Statistik öffnen</a> <a class="button" href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-settings&tab=privacy')); ?>">Datenschutz-Einstellungen</a></p></div>
-		<?php
-		$this->render_admin_footer();
-		return;
-
-		$health      = $this->get_statistics_health_items();
-		$realtime    = $this->get_realtime_status();
-		$explain     = $this->get_empty_statistics_explanations();
-		$scan        = $this->scan_frontend_external_requests();
-		$last_events = $this->get_filtered_event_rows(
-			array(
-				'from'    => '',
-				'to'      => '',
-				'consent' => '',
-				'robot'   => '',
-				'ip'      => '',
-				'path'    => '',
-				'device'  => '',
-				'browser' => '',
-			),
-			20
-		);
-
-		$this->render_admin_header('Status', 'Health Check, Realtime-Daten und Diagnose fuer leere Statistiken.');
+		$health = $this->get_statistics_health_items();
+		$realtime = $this->get_realtime_status();
+		$notes = $this->get_empty_statistics_explanations();
+		$this->render_admin_header('Status', 'Echte Datenbank- und Ereignisprüfung statt einer pauschalen Statusmeldung.');
 		?>
 		<div class="feuer-cookie-grid feuer-cookie-grid--cards">
-			<?php $this->render_stat_card('Aktive 5 Minuten', (int) $realtime['active_5m'], 'Eindeutige Sitzungen mit Ereignissen in den letzten 5 Minuten.'); ?>
-			<?php $this->render_stat_card('Aktive 15 Minuten', (int) $realtime['active_15m'], 'Eindeutige Sitzungen mit Ereignissen in den letzten 15 Minuten.'); ?>
-			<?php $this->render_stat_card('Letzte Consent-Aktion', (string) $realtime['last_consent'], 'Zeitpunkt der letzten Cookie-Entscheidung.'); ?>
-			<?php $this->render_stat_card('Letzter Page View', (string) $realtime['last_page_view'], 'Zeitpunkt des letzten protokollierten Seitenaufrufs.'); ?>
+			<?php $this->render_stat_card('Aktiv · 5 Minuten', number_format_i18n((int) $realtime['active_5m']), 'Sitzungen mit protokolliertem Seitenaufruf.'); ?>
+			<?php $this->render_stat_card('Aktiv · 15 Minuten', number_format_i18n((int) $realtime['active_15m']), 'Sitzungen mit protokolliertem Seitenaufruf.'); ?>
+			<?php $this->render_stat_card('Letzter Aufruf', (string) $realtime['last_page_view'], 'Nur nach ausdrücklicher Statistik-Einwilligung.'); ?>
+			<?php $this->render_stat_card('Letzte Consent-Aktion', (string) $realtime['last_consent'], 'Zeitpunkt eines gespeicherten Consent-Ereignisses.'); ?>
 		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two">
-			<div class="feuer-cookie-panel">
-				<h2>Health Check Statistik</h2>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Pruefung</th>
-							<th>Status</th>
-							<th>Details</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php foreach ($health as $item) : ?>
-							<tr>
-								<td><?php echo esc_html((string) $item['label']); ?></td>
-								<td><strong><?php echo esc_html((string) $item['status']); ?></strong></td>
-								<td><?php echo esc_html((string) $item['detail']); ?></td>
-							</tr>
-						<?php endforeach; ?>
-					</tbody>
-				</table>
-			</div>
-
-			<div class="feuer-cookie-panel">
-				<h2>Warum koennen Statistiken leer sein?</h2>
-				<ul class="feuer-cookie-notes">
-					<?php foreach ($explain as $note) : ?>
-						<li><?php echo esc_html($note); ?></li>
-					<?php endforeach; ?>
-				</ul>
-				<p>
-					<a class="button button-secondary" href="<?php echo esc_url(add_query_arg('feuer_cookie_preview', '1', home_url('/'))); ?>" target="_blank" rel="noopener noreferrer">Consent Preview als Besucher oeffnen</a>
-				</p>
-			</div>
-		</div>
-
-		<div class="feuer-cookie-grid feuer-cookie-grid--two feuer-cookie-status-grid">
-			<div class="feuer-cookie-panel">
-				<h2>Frontend Request Scan</h2>
-				<p class="description">Schneller HTML-Check der Startseite auf externe src/href/action-Requests. Er ersetzt nicht den vollstaendigen Diagnose-Scan.</p>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th>Typ</th>
-							<th>Domain</th>
-							<th>URL</th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php if (! empty($scan['items'])) : ?>
-							<?php foreach ($scan['items'] as $item) : ?>
-								<tr>
-									<td><?php echo esc_html((string) $item['type']); ?></td>
-									<td><code><?php echo esc_html((string) $item['host']); ?></code></td>
-									<td><?php echo esc_html(wp_html_excerpt((string) $item['url'], 90, '...')); ?></td>
-								</tr>
-							<?php endforeach; ?>
-						<?php else : ?>
-							<tr><td colspan="3"><?php echo esc_html((string) $scan['message']); ?></td></tr>
-						<?php endif; ?>
-					</tbody>
-				</table>
-			</div>
-
-			<div class="feuer-cookie-panel">
-				<h2>Realtime letzte Ereignisse</h2>
-				<?php $this->render_events_table($last_events, true); ?>
-			</div>
-		</div>
+		<div class="feuer-cookie-panel"><h2>Systemprüfungen</h2><div class="feuer-cookie-table-scroll"><table class="widefat striped"><thead><tr><th>Prüfung</th><th>Ergebnis</th><th>Details</th></tr></thead><tbody>
+		<?php foreach ($health as $item) : ?><tr><td><strong><?php echo esc_html((string) ($item['label'] ?? '')); ?></strong></td><td><?php echo esc_html((string) ($item['status'] ?? '')); ?></td><td><?php echo esc_html((string) ($item['detail'] ?? '')); ?></td></tr><?php endforeach; ?>
+		</tbody></table></div></div>
+        <div class="feuer-cookie-panel"><h2>AJAX und Datenbank jetzt testen</h2><p>Prüft AJAX, Tabellen sowie INSERT/DELETE in Events und Zugriffszählern. Testeinträge werden sofort entfernt und nicht als Besuche gezählt.</p><button type="button" class="button button-secondary" data-feuer-cookie-diagnostic-test>Live-Diagnose starten</button><p data-feuer-cookie-diagnostic-result role="status" aria-live="polite"></p></div>
+        <?php $schema_error = get_option('feuer_cookie_schema_last_error', array()); ?>
+        <?php if (is_array($schema_error) && ! empty($schema_error['message'])) : ?>
+        <div class="feuer-cookie-panel"><h2>Datenbankschema reparieren</h2><p><?php echo esc_html((string) $schema_error['message']); ?></p>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                <?php wp_nonce_field('feuer_cookie_repair_schema'); ?>
+                <input type="hidden" name="action" value="feuer_cookie_repair_schema">
+                <button type="submit" class="button button-primary">Schema erneut prüfen und reparieren</button>
+            </form>
+        </div>
+        <?php endif; ?>
+		<div class="feuer-cookie-panel"><h2>Wenn die Statistik leer bleibt</h2><ul class="feuer-cookie-notes"><?php foreach ($notes as $note) : ?><li><?php echo esc_html((string) $note); ?></li><?php endforeach; ?></ul><p>Die Erreichbarkeit des AJAX-Endpunkts wird hier nicht als erfolgreich gemeldet, solange kein tatsächlicher Browseraufruf bestätigt wurde. Testen Sie mit einem privaten Fenster nach Zustimmung.</p></div>
 		<?php
 		$this->render_admin_footer();
 	}
@@ -5324,6 +6882,7 @@ class Feuer_Cookie_Plugin {
 			'path'    => sanitize_text_field(wp_unslash($_GET['path'] ?? '')),
 			'device'  => sanitize_text_field(wp_unslash($_GET['device'] ?? '')),
 			'browser' => sanitize_text_field(wp_unslash($_GET['browser'] ?? '')),
+			'country' => $this->sanitize_country_filter(wp_unslash($_GET['country'] ?? '')),
 		);
 	}
 
@@ -5368,6 +6927,11 @@ class Feuer_Cookie_Plugin {
 			case 'engagement':
 				$where[] = "request_type = 'page_engagement'";
 				break;
+		}
+
+		if (! empty($filters['country'])) {
+			$where[] = 'country_code = %s';
+			$args[] = $this->sanitize_country_filter($filters['country']);
 		}
 
 		if ('0' === (string) ($filters['robot'] ?? '') || '1' === (string) ($filters['robot'] ?? '')) {
@@ -5420,6 +6984,12 @@ class Feuer_Cookie_Plugin {
 	 * @param string $date Date string.
 	 * @return string
 	 */
+	/** Sanitize an ISO-3166 alpha-2 country filter without SQL wildcards. */
+	private function sanitize_country_filter($value) {
+		$code = strtoupper(trim((string) $value));
+		return preg_match('/^[A-Z]{2}$/D', $code) ? $code : '';
+	}
+
 	private function sanitize_admin_date($date) {
 		$date = trim((string) $date);
 
@@ -5507,10 +7077,74 @@ class Feuer_Cookie_Plugin {
 			'status' => ! empty($settings['demo_mode']) ? 'Aktiv' : 'Aus',
 			'detail' => ! empty($settings['demo_mode']) ? 'Entscheidungen werden nicht dauerhaft gespeichert.' : 'Consent wird gespeichert.',
 		);
+        $cron_next = wp_next_scheduled('feuer_cookie_cleanup_logs');
+		$items[] = array(
+			'label' => 'WP-Cron Datenbereinigung',
+			'status' => $cron_next ? 'Geplant' : 'Fehlt',
+			'detail' => $cron_next ? 'Nächster geplanter Lauf: ' . wp_date('d.m.Y H:i', $cron_next) : 'Kein geplanter Löschlauf. Plugin neu aktivieren oder WP-Cron kontrollieren.',
+		);
+		$items[] = array(
+			'label' => 'Suchmaschinen-Sichtbarkeit',
+			'status' => (int) get_option('blog_public', 1) ? 'Sichtbar' : 'Gesperrt',
+			'detail' => (int) get_option('blog_public', 1) ? 'WordPress untersagt Suchmaschinen die Indexierung nicht global.' : 'Achtung: In WordPress ist die Suchmaschinen-Sichtbarkeit deaktiviert.',
+		);
+		$traffic_status = $this->get_aggregate_traffic_report(7);
+		$items[] = array(
+			'label' => 'Anonyme Browser-Aufrufe / Robots · 7 Tage',
+			'status' => $traffic_status['available'] ? 'Erfasst' : 'Tabelle fehlt',
+			'detail' => sprintf('%d Browser-Aufrufe, %d Robot-Aufrufe. Ohne Cookies/IDs; Bots mit Cache können fehlen.', (int) $traffic_status['browser'], (int) $traffic_status['robot']),
+		);
+		$schema_error = get_option('feuer_cookie_schema_last_error', array());
+		if (is_array($schema_error) && ! empty($schema_error['message'])) {
+			$items[] = array('label' => 'Schema-Migration', 'status' => 'Fehler', 'detail' => (string) $schema_error['message']);
+		}
+		$traffic_error = get_option('feuer_cookie_traffic_last_error', array());
+		if (is_array($traffic_error) && ! empty($traffic_error['at'])) {
+			$items[] = array('label' => 'Letzter Fehler der Zugriffszähler', 'status' => 'Fehler', 'detail' => (string) $traffic_error['at'] . ' – ' . (string) ($traffic_error['message'] ?? 'DB-Fehler'));
+		}
+		$tracking_error = get_option('feuer_cookie_analytics_last_error', array());
+		if (is_array($tracking_error) && ! empty($tracking_error['at'])) {
+			$items[] = array(
+				'label' => 'Letzter Statistik-Speicherfehler',
+				'status' => 'Prüfen',
+				'detail' => (string) $tracking_error['at'] . ' – ' . (string) ($tracking_error['message'] ?? 'Datenbankfehler'),
+			);
+		}
+
+		if ($events_exists) {
+			$table = $this->table_sql('events');
+			$since = wp_date('Y-m-d H:i:s', time() - (7 * DAY_IN_SECONDS));
+			$quality = $wpdb->get_row($wpdb->prepare(
+				"SELECT COUNT(*) AS visits,
+				SUM(CASE WHEN device_type <> '' THEN 1 ELSE 0 END) AS device_tagged,
+				SUM(CASE WHEN referrer_path <> '' THEN 1 ELSE 0 END) AS referred
+				FROM {$table} WHERE request_type = 'page_view' AND created_at >= %s",
+				$since
+			), ARRAY_A);
+			$items[] = array(
+				'label' => 'Datenqualität · 7 Tage',
+				'status' => (int) ($quality['visits'] ?? 0) > 0 ? 'Erfasst' : 'Leer',
+				'detail' => sprintf(
+					'%d Aufrufe mit Statistik-Einwilligung; %d mit Geräteklasse; %d mit externer Herkunft. Fehlende Herkunft ist oft normal (Direktaufruf).',
+					(int) ($quality['visits'] ?? 0),
+					(int) ($quality['device_tagged'] ?? 0),
+					(int) ($quality['referred'] ?? 0)
+				),
+			);
+		}
+
+		if (! empty($settings['blocking_mode']) && 'strict' === $settings['blocking_mode']) {
+			$items[] = array(
+				'label' => 'HTML-Cache & externe Dienste',
+				'status' => (defined('WP_CACHE') && WP_CACHE) ? 'Prüfen' : 'Hinweis',
+				'detail' => 'Bei Full-Page-Cache/CDN können serverseitig gefilterte Drittanbieter-Skripte aus fremden Cache-Einträgen wieder erscheinen. Cache-Regeln und Requests vor Zustimmung prüfen.',
+			);
+		}
+
 		$items[] = array(
 			'label'  => 'AJAX-Endpunkt',
-			'status' => 'OK',
-			'detail' => admin_url('admin-ajax.php'),
+			'status' => 'Konfiguriert',
+			'detail' => admin_url('admin-ajax.php') . ' – Erreichbarkeit bitte im Browser testen.',
 		);
 
 		return $items;
@@ -5534,10 +7168,10 @@ class Feuer_Cookie_Plugin {
 		}
 
 		$events_table = $this->table_sql('events');
-		$since_5      = wp_date('Y-m-d H:i:s', current_time('timestamp') - (5 * MINUTE_IN_SECONDS));
-		$since_15     = wp_date('Y-m-d H:i:s', current_time('timestamp') - (15 * MINUTE_IN_SECONDS));
-		$active_5     = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE is_robot = 0 AND created_at >= %s", $since_5));
-		$active_15    = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE is_robot = 0 AND created_at >= %s", $since_15));
+		$since_5      = wp_date('Y-m-d H:i:s', time() - (5 * MINUTE_IN_SECONDS));
+		$since_15     = wp_date('Y-m-d H:i:s', time() - (15 * MINUTE_IN_SECONDS));
+		$active_5     = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s", $since_5));
+		$active_15    = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(DISTINCT session_token) FROM {$events_table} WHERE request_type = 'page_view' AND is_robot = 0 AND created_at >= %s", $since_15));
 
 		return array(
 			'active_5m'      => $active_5,
@@ -5556,8 +7190,8 @@ class Feuer_Cookie_Plugin {
 		$settings = $this->get_settings();
 		$notes    = array();
 
-		if (! $this->table_exists('events') || ! $this->table_exists('daily_stats')) {
-			$notes[] = 'Eine oder mehrere Statistik-Tabellen fehlen. Plugin deaktivieren/aktivieren oder Schema-Upgrade ausloesen.';
+		if (! $this->table_exists('events') || ! $this->table_exists('daily_stats') || ! $this->table_exists('traffic')) {
+			$notes[] = 'Eine oder mehrere Statistik-Tabellen fehlen. Plugin deaktivieren/aktivieren oder Schema-Upgrade auslösen.';
 		}
 
 		if (! empty($settings['admin_bypass'])) {
@@ -5573,11 +7207,11 @@ class Feuer_Cookie_Plugin {
 		}
 
 		if (! $this->get_last_event_time('page_engagement')) {
-			$notes[] = 'Engagement-Daten entstehen nur nach ausdruecklicher Freigabe von Feuer-Cookie Statistik und beim Verlassen/Verstecken der Seite.';
+			$notes[] = 'Engagement-Daten entstehen nur nach ausdrücklicher Freigabe von Feuer-Cookie Statistik und beim Verlassen/Verstecken der Seite.';
 		}
 
 		if (empty($notes)) {
-			$notes[] = 'Keine offensichtliche Ursache gefunden. Pruefen Sie Browser-Konsole, Caching/Optimierungsplugins und Server-Logs.';
+			$notes[] = 'Keine offensichtliche Ursache gefunden. Prüfen Sie Browser-Konsole, Caching/Optimierungsplugins und Server-Logs.';
 		}
 
 		return $notes;
@@ -5650,7 +7284,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $key Table key.
 	 * @return bool
 	 */
-	private function table_exists($key) {
+	public function table_exists($key) {
 		global $wpdb;
 
 		$table = $this->table_name($key);
@@ -5808,7 +7442,7 @@ class Feuer_Cookie_Plugin {
 			return ! ('cloudflare.com' === $domain || 'cdnjs.cloudflare.com' === $domain || (strlen($domain) > strlen('.cloudflare.com') && substr($domain, -strlen('.cloudflare.com')) === '.cloudflare.com'));
 		}));
 
-		$this->render_admin_header('Diagnose', 'Statische Suche nach externen Request-Stellen in aktiven Themes, Plugins und veroeffentlichten Inhalten.');
+		$this->render_admin_header('Diagnose', 'Statische Suche nach externen Request-Stellen in aktiven Themes, Plugins und veröffentlichten Inhalten.');
 
 		?>
 		<div class="feuer-cookie-panel">
@@ -5823,7 +7457,7 @@ class Feuer_Cookie_Plugin {
 			<div class="feuer-cookie-grid feuer-cookie-grid--two">
 				<div class="feuer-cookie-panel">
 					<h2>Scan-Informationen</h2>
-					<p><strong>Zeitpunkt:</strong> <?php echo esc_html((string) $report['generated_at']); ?></p>
+					<p><strong>Zeitpunkt:</strong> <?php echo esc_html((string) ($report['generated_at'] ?? '-')); ?></p>
 					<p><strong>Modus:</strong> Statische Quellcodeanalyse</p>
 					<p><strong>Treffer:</strong> <?php echo esc_html(number_format_i18n((int) ($report['record_count'] ?? 0))); ?></p>
 					<?php if (! empty($report['active_theme'])) : ?>
@@ -5912,9 +7546,14 @@ class Feuer_Cookie_Plugin {
 	public function render_seo_audit_page() {
 		$report = get_option($this->seo_audit_key, array());
 		$totals = (array) ($report['totals'] ?? array());
-		$rows   = array_slice((array) ($report['rows'] ?? array()), 0, 50);
+		$all_rows = (array) ($report['rows'] ?? array());
+		$audit_page = isset($_GET['audit_page']) ? max(1, absint(wp_unslash($_GET['audit_page']))) : 1;
+		$total_pages = max(1, (int) ceil(count($all_rows) / 50));
+		$audit_page = min($audit_page, $total_pages);
+		$rows = array_slice($all_rows, ($audit_page - 1) * 50, 50);
+		$technical = (array) get_option($this->technical_audit_key, array());
 
-		$this->render_admin_header('SEO-Audit', 'Lokaler On-Page-Check: erst Kontext erfassen, dann naechste Schritte priorisieren.');
+		$this->render_admin_header('SEO-Audit', 'Lokaler On-Page-Check: erst Kontext erfassen, dann nächste Schritte priorisieren.');
 		?>
 		<div class="feuer-cookie-panel">
 			<form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
@@ -5923,11 +7562,23 @@ class Feuer_Cookie_Plugin {
 				<button type="submit" class="button button-primary">SEO-Audit starten</button>
 			</form>
 			<p class="description feuer-cookie-diag-note">Der Audit liest nur lokale WordPress-Inhalte, bekannte SEO-Metafelder und die Feuer-Cookie-Seitenaufrufe der letzten 30 Tage. Es werden keine externen SEO-APIs abgefragt.</p>
+			<?php if (! empty($report['truncated'])) : ?><p><strong>Hinweis:</strong> Das Inhaltslimit des lokalen Audits wurde erreicht. Der Bericht ist nicht vollständig.</p><?php endif; ?>
+			<hr>
+			<form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+				<?php wp_nonce_field('feuer_cookie_run_technical_audit'); ?>
+				<input type="hidden" name="action" value="feuer_cookie_run_technical_audit">
+				<button type="submit" class="button">Startseite auf HTTP- und HTML-Signale prüfen</button>
+			</form>
+			<p class="description">Ein separater Live-Check der Startseite: HTTP-Status, Title, Description, H1, Canonical und Robots. Kein vollständiger Crawl und keine Messung von Core Web Vitals.</p>
+			<?php if ($technical) : ?>
+				<p><strong>Letzte technische Prüfung:</strong> <?php echo esc_html((string) ($technical['checked_at'] ?? '')); ?> · <strong>HTTP:</strong> <?php echo esc_html((string) ($technical['status'] ?? '-')); ?></p>
+				<ul class="feuer-cookie-notes"><?php foreach ((array) ($technical['checks'] ?? array()) as $line) : ?><li><?php echo esc_html((string) $line); ?></li><?php endforeach; ?></ul>
+			<?php endif; ?>
 		</div>
 
 		<?php if (! empty($report)) : ?>
 			<div class="feuer-cookie-grid feuer-cookie-grid--cards">
-				<?php $this->render_stat_card('Gepruefte Seiten', (int) ($totals['pages'] ?? 0), 'Veroeffentlichte oeffentliche Inhalte'); ?>
+				<?php $this->render_stat_card('Geprüfte Seiten', (int) ($totals['pages'] ?? 0), 'Veröffentlichte öffentliche Inhalte'); ?>
 				<?php $this->render_stat_card('Kritisch', (int) ($totals['critical'] ?? 0), 'Score unter 60'); ?>
 				<?php $this->render_stat_card('Warnungen', (int) ($totals['warnings'] ?? 0), 'Score unter 82'); ?>
 				<?php $this->render_stat_card('Traffic 30 Tage', (int) ($totals['traffic'] ?? 0), 'Lokale Page Views ohne Robots'); ?>
@@ -5942,7 +7593,7 @@ class Feuer_Cookie_Plugin {
 				</div>
 
 				<div class="feuer-cookie-panel">
-					<h2>Empfohlene naechste Schritte</h2>
+					<h2>Empfohlene nächste Schritte</h2>
 					<ul class="feuer-cookie-notes">
 						<?php foreach ((array) ($report['recommendations'] ?? array()) as $recommendation) : ?>
 							<li><?php echo esc_html((string) $recommendation); ?></li>
@@ -5953,6 +7604,8 @@ class Feuer_Cookie_Plugin {
 
 			<div class="feuer-cookie-panel">
 				<h2>Priorisierte Seiten</h2>
+				<p class="description">Seite <?php echo esc_html((string) $audit_page); ?> von <?php echo esc_html((string) $total_pages); ?> · <?php echo esc_html((string) count($all_rows)); ?> Ergebnisse</p>
+				<?php if ($total_pages > 1) : ?><p><?php if ($audit_page > 1) : ?><a class="button" href="<?php echo esc_url(add_query_arg(array('page' => 'feuer-cookie-seo-audit', 'audit_page' => $audit_page - 1), admin_url('admin.php'))); ?>">← Vorherige 50</a><?php endif; ?> <?php if ($audit_page < $total_pages) : ?><a class="button" href="<?php echo esc_url(add_query_arg(array('page' => 'feuer-cookie-seo-audit', 'audit_page' => $audit_page + 1), admin_url('admin.php'))); ?>">Nächste 50 →</a><?php endif; ?></p><?php endif; ?>
 				<div class="feuer-cookie-table-scroll">
 					<table class="widefat striped feuer-cookie-seo-table">
 						<thead>
@@ -5981,7 +7634,7 @@ class Feuer_Cookie_Plugin {
 										<td><?php echo esc_html(number_format_i18n((int) ($row['views_30d'] ?? 0))); ?></td>
 										<td>
 											<div class="feuer-cookie-seo-signals">
-												<span><?php echo esc_html((string) (int) ($row['word_count'] ?? 0)); ?> Woerter</span>
+												<span><?php echo esc_html((string) (int) ($row['word_count'] ?? 0)); ?> Wörter</span>
 												<span><?php echo esc_html((string) (int) ($row['internal_links'] ?? 0)); ?> interne Links</span>
 												<span><?php echo esc_html((string) (int) ($row['image_count'] ?? 0)); ?> Bilder</span>
 											</div>
@@ -6002,13 +7655,13 @@ class Feuer_Cookie_Plugin {
 												<a class="button button-small" href="<?php echo esc_url((string) $row['edit_url']); ?>">Bearbeiten</a>
 											<?php endif; ?>
 											<?php if (! empty($row['url'])) : ?>
-												<a class="button button-small" href="<?php echo esc_url((string) $row['url']); ?>" target="_blank" rel="noopener">Oeffnen</a>
+												<a class="button button-small" href="<?php echo esc_url((string) $row['url']); ?>" target="_blank" rel="noopener">Öffnen</a>
 											<?php endif; ?>
 										</td>
 									</tr>
 								<?php endforeach; ?>
 							<?php else : ?>
-								<tr><td colspan="6">Keine veroeffentlichten Inhalte fuer den Audit gefunden.</td></tr>
+								<tr><td colspan="6">Keine veröffentlichten Inhalte für den Audit gefunden.</td></tr>
 							<?php endif; ?>
 						</tbody>
 					</table>
@@ -6039,7 +7692,7 @@ class Feuer_Cookie_Plugin {
 		$revision_log  = $this->get_consent_revision_log();
 		$config_export = $this->get_configuration_export_json();
 
-		$this->render_admin_header('Einstellungen', 'Marke, Texte, Links und Datenschutzregeln fuer Feuer-Cookie.');
+		$this->render_admin_header('Einstellungen', 'Marke, Texte, Links und Datenschutzregeln für Feuer-Cookie.');
 
 		?>
 		<div class="feuer-cookie-panel">
@@ -6059,14 +7712,14 @@ class Feuer_Cookie_Plugin {
 							<input type="checkbox" name="demo_mode" value="1" <?php checked($settings['demo_mode'], 1); ?>>
 							Banner immer anzeigen und Consent nicht speichern.
 						</label>
-						<p class="feuer-cookie-card__hint">Fuer Vorschau und Tests. Vorhandene Consent-Werte werden im aktuellen Browser ignoriert.</p>
+						<p class="feuer-cookie-card__hint">Für Vorschau und Tests. Vorhandene Consent-Werte werden im aktuellen Browser ignoriert.</p>
 					</div>
 					<div class="feuer-cookie-card">
 						<p class="feuer-cookie-card__label">Widerruf</p>
-						<h3 class="feuer-cookie-settings-tools__title">Einwilligung im Browser loeschen</h3>
-						<p class="feuer-cookie-card__hint">Loescht Consent-Cookies und LocalStorage nur im Browser, den Sie gerade benutzen. Besucher koennen das spaeter ueber das Cookie-Symbol erneut oeffnen.</p>
+						<h3 class="feuer-cookie-settings-tools__title">Einwilligung im Browser löschen</h3>
+						<p class="feuer-cookie-card__hint">Löscht Consent-Cookies und LocalStorage nur im Browser, den Sie gerade benutzen. Besucher können das später über das Cookie-Symbol erneut öffnen.</p>
 						<p class="feuer-cookie-settings-tools__actions">
-							<button type="button" class="button button-secondary" data-feuer-cookie-clear-browser-consent>Einwilligung jetzt loeschen</button>
+							<button type="button" class="button button-secondary" data-feuer-cookie-clear-browser-consent>Einwilligung jetzt löschen</button>
 						</p>
 						<p class="description" data-feuer-cookie-clear-browser-consent-result hidden></p>
 					</div>
@@ -6079,7 +7732,7 @@ class Feuer_Cookie_Plugin {
 						<td>
 							<div class="feuer-cookie-media-field">
 								<input type="url" name="logo_url" id="logo_url" class="regular-text" value="<?php echo esc_attr($settings['logo_url']); ?>">
-								<button type="button" class="button" data-feuer-cookie-media data-target="#logo_url">Bild auswaehlen</button>
+								<button type="button" class="button" data-feuer-cookie-media data-target="#logo_url">Bild auswählen</button>
 							</div>
 							<?php if (! empty($settings['logo_url'])) : ?>
 								<img src="<?php echo esc_url($settings['logo_url']); ?>" alt="" class="feuer-cookie-logo-preview">
@@ -6090,7 +7743,7 @@ class Feuer_Cookie_Plugin {
 						<th scope="row"><label for="consent_revision">Einwilligungs-Revision</label></th>
 						<td>
 							<input type="text" name="consent_revision" id="consent_revision" class="regular-text" value="<?php echo esc_attr($settings['consent_revision']); ?>">
-							<p class="description">Aendern, wenn sich Rechtstexte, Empfaenger oder Zwecke der Datenverarbeitung wesentlich aendern.</p>
+							<p class="description">Ändern, wenn sich Rechtstexte, Empfänger oder Zwecke der Datenverarbeitung wesentlich ändern.</p>
 						</td>
 					</tr>
 					<tr>
@@ -6124,7 +7777,7 @@ class Feuer_Cookie_Plugin {
 								<option value="kontrollkarte" <?php selected($settings['consent_template'], 'kontrollkarte'); ?>>Kontrollkarte</option>
 								<option value="sicherheitsleiste" <?php selected($settings['consent_template'], 'sicherheitsleiste'); ?>>Sicherheitsleiste</option>
 							</select>
-							<p class="description">Wirkt nur auf die IP-Sperrseite, nicht auf das regulaere Consent-Banner.</p>
+							<p class="description">Wirkt nur auf die IP-Sperrseite, nicht auf das reguläre Consent-Banner.</p>
 						</td>
 					</tr>
 					<tr>
@@ -6135,7 +7788,102 @@ class Feuer_Cookie_Plugin {
 									<option value="<?php echo esc_attr($layout_key); ?>" <?php selected($settings['banner_layout'], $layout_key); ?>><?php echo esc_html($layout_label); ?></option>
 								<?php endforeach; ?>
 							</select>
-							<p class="description">Mehrere Varianten fuer unten, oben, Mitte und kompakte Darstellungen.</p>
+							<p class="description">Empfohlen: schlichte Leiste unten. Auf Smartphones passt sich jede Position automatisch an.</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row">Anzeige Banner</th>
+						<td>
+							<fieldset>
+								<label style="display:block;margin-bottom:6px;"><input type="radio" name="banner_display_mode" value="overlay" <?php checked($settings['banner_display_mode'], 'overlay'); ?>> Seite abdecken: Hintergrund wird abgedunkelt, die Seite lässt sich erst nach der Auswahl bedienen und scrollen</label>
+								<label style="display:block;"><input type="radio" name="banner_display_mode" value="docked" <?php checked($settings['banner_display_mode'], 'docked'); ?>> Unten andocken: Banner bleibt unten sichtbar, die Seite bleibt bedienbar und scrollbar</label>
+							</fieldset>
+							<p class="description">Optionale Dienste bleiben in beiden Fällen gesperrt, bis der Besucher zustimmt.</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="button_style_accept">Knopf „Alle akzeptieren“</label></th>
+						<td>
+							<select name="button_style_accept" id="button_style_accept" data-fc-btn-control="button_style_accept">
+								<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+									<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_accept'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="button_style_decline">Knopf „Nur notwendige“</label></th>
+						<td>
+							<select name="button_style_decline" id="button_style_decline" data-fc-btn-control="button_style_decline">
+								<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+									<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_decline'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="button_style_settings">Knopf „Einstellungen“</label></th>
+						<td>
+							<select name="button_style_settings" id="button_style_settings" data-fc-btn-control="button_style_settings">
+								<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+									<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_settings'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+								<?php endforeach; ?>
+							</select>
+							<p class="description">Gilt im Einstellungsdialog auch für „Auswahl speichern“ (dort nie als reiner Link).</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="button_shape">Form der Knöpfe</label></th>
+						<td>
+							<select name="button_shape" id="button_shape" data-fc-btn-control="button_shape">
+								<?php foreach ($this->get_button_options('shape') as $fc_key => $fc_label) : ?>
+									<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_shape'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="button_text">Schrift der Knöpfe</label></th>
+						<td>
+							<select name="button_text" id="button_text" data-fc-btn-control="button_text">
+								<?php foreach ($this->get_button_options('text') as $fc_key => $fc_label) : ?>
+									<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_text'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+								<?php endforeach; ?>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row">Vorschau Knöpfe</th>
+						<td>
+							<div class="fc-btn-preview" data-fc-btn-preview>
+								<button type="button" class="fc-btn" data-fc-btn-role="settings" tabindex="-1">Einstellungen</button>
+								<button type="button" class="fc-btn" data-fc-btn-role="decline" tabindex="-1"><?php echo esc_html($settings['decline_label']); ?></button>
+								<button type="button" class="fc-btn" data-fc-btn-role="accept" tabindex="-1"><?php echo esc_html($settings['accept_label']); ?></button>
+							</div>
+							<p class="description">Die Vorschau ändert sich sofort beim Auswählen. Übersicht aller Designs:</p>
+							<div class="fc-btn-gallery">
+								<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+									<figure><div class="fc-btn-preview"><button type="button" class="fc-btn fc-btn--<?php echo esc_attr($fc_key); ?> fc-btn-shape--square fc-btn-text--normal" data-fc-btn-gallery tabindex="-1">Beispiel</button></div><figcaption><?php echo esc_html($fc_label); ?></figcaption></figure>
+								<?php endforeach; ?>
+							</div>
+							<script>
+							(function () {
+								var form = document.currentScript.closest('form');
+								if (!form) { return; }
+								function val(name) { var el = form.querySelector('[name="' + name + '"]'); return el ? el.value : ''; }
+								function update() {
+									var shape = val('button_shape'), text = val('button_text');
+									form.querySelectorAll('[data-fc-btn-role]').forEach(function (b) {
+										b.className = 'fc-btn fc-btn--' + val('button_style_' + b.getAttribute('data-fc-btn-role')) + ' fc-btn-shape--' + shape + ' fc-btn-text--' + text;
+									});
+									form.querySelectorAll('[data-fc-btn-gallery]').forEach(function (b) {
+										b.className = b.className.replace(/fc-btn-shape--\w+/, 'fc-btn-shape--' + shape).replace(/fc-btn-text--\w+/, 'fc-btn-text--' + text);
+									});
+								}
+								form.querySelectorAll('[data-fc-btn-control]').forEach(function (el) { el.addEventListener('change', update); });
+								update();
+							}());
+							</script>
 						</td>
 					</tr>
 					<tr>
@@ -6193,7 +7941,7 @@ class Feuer_Cookie_Plugin {
 									<option value="<?php echo esc_attr($color_key); ?>" <?php selected($settings['panel_button_color'], $color_key); ?>><?php echo esc_html($color_label); ?></option>
 								<?php endforeach; ?>
 							</select>
-							<p class="description">Mehrere vordefinierte Farbstimmungen fuer unterschiedliche Marken- oder Theme-Farben.</p>
+							<p class="description">Mehrere vordefinierte Farbstimmungen für unterschiedliche Marken- oder Theme-Farben.</p>
 						</td>
 					</tr>
 					<tr>
@@ -6204,7 +7952,7 @@ class Feuer_Cookie_Plugin {
 									<option value="<?php echo esc_attr($icon_key); ?>" <?php selected($settings['panel_button_icon'], $icon_key); ?>><?php echo esc_html($icon_label); ?></option>
 								<?php endforeach; ?>
 							</select>
-							<p class="description">Keks, Schild, Zahnrad, Schloss oder Chart fuer die Wiederoeffnen-Schaltflaeche.</p>
+							<p class="description">Keks, Schild, Zahnrad, Schloss oder Chart für die Wiederöffnen-Schaltfläche.</p>
 						</td>
 					</tr>
 					<tr>
@@ -6223,13 +7971,13 @@ class Feuer_Cookie_Plugin {
 						<td><input type="text" name="service_allow_label" id="service_allow_label" class="regular-text" value="<?php echo esc_attr($settings['service_allow_label']); ?>"></td>
 					</tr>
 					<tr>
-						<th scope="row"><label for="delete_label">Button Einwilligung loeschen</label></th>
+						<th scope="row"><label for="delete_label">Button Einwilligung löschen</label></th>
 						<td><input type="text" name="delete_label" id="delete_label" class="regular-text" value="<?php echo esc_attr($settings['delete_label']); ?>"></td>
 					</tr>
 				</table>
 
 				<h2>Kategorien und Dienste</h2>
-				<p class="description">Diese Liste wird aus den Plugin-Standards, registrierten Diensten und dem letzten Diagnosescan aufgebaut. Nach Aenderungen an Theme oder Plugins bitte die Diagnose erneut starten.</p>
+				<p class="description">Diese Liste wird aus den Plugin-Standards, registrierten Diensten und dem letzten Diagnosescan aufgebaut. Nach Änderungen an Theme oder Plugins bitte die Diagnose erneut starten.</p>
 				<table class="widefat striped">
 					<thead>
 						<tr>
@@ -6275,8 +8023,8 @@ class Feuer_Cookie_Plugin {
 						<td><input type="number" min="7" max="365" name="retention_days" id="retention_days" value="<?php echo esc_attr((string) $settings['retention_days']); ?>"></td>
 					</tr>
 					<tr>
-						<th scope="row"><label for="consent_cookie_days">Laufzeit Consent-Cookie (Tage)</label></th>
-						<td><input type="number" min="1" max="3650" name="consent_cookie_days" id="consent_cookie_days" value="<?php echo esc_attr((string) $settings['consent_cookie_days']); ?>"></td>
+						<th scope="row"><label for="consent_cookie_days">Gültigkeit der Einwilligung (Tage)</label></th>
+						<td><input type="number" min="1" max="3650" name="consent_cookie_days" id="consent_cookie_days" value="<?php echo esc_attr((string) $settings['consent_cookie_days']); ?>"><p class="description">Danach fragt der Banner erneut nach. Empfohlen: 365 Tage (12 Monate).</p></td>
 					</tr>
 					<tr>
 						<th scope="row"><label for="overlay_opacity">Hintergrund abdunkeln (%)</label></th>
@@ -6297,7 +8045,7 @@ class Feuer_Cookie_Plugin {
 					</tr>
 					<tr>
 						<th scope="row">Google Tag Manager</th>
-						<td><label><input type="checkbox" name="gtm_consent_mode" value="1" <?php checked(! empty($settings['gtm_consent_mode'])); ?>> GTM Consent Mode v2 aktivieren</label><p class="description">Setzt vor GTM alle optionalen Google-Speicher auf „denied“ und aktualisiert sie erst nach der ausdruecklichen Freigabe von Google Analytics / Tag Manager.</p></td>
+						<td><label><input type="checkbox" name="gtm_consent_mode" value="1" <?php checked(! empty($settings['gtm_consent_mode'])); ?>> GTM Consent Mode v2 aktivieren</label><p class="description">Setzt vor GTM alle optionalen Google-Speicher auf „denied“ und aktualisiert sie erst nach der ausdrücklichen Freigabe von Google Analytics / Tag Manager.</p></td>
 					</tr>
 					<tr>
 						<th scope="row">Volle IP speichern</th>
@@ -6310,14 +8058,14 @@ class Feuer_Cookie_Plugin {
 					<tr>
 						<th scope="row">Cookie-Icon im Frontend</th>
 						<td>
-							<p>Die Wiederoeffnen-Schaltflaeche wird auf freigegebenen Seiten immer angezeigt. Form, Farbe und Icon koennen oben angepasst werden.</p>
+							<p>Die Wiederöffnen-Schaltfläche wird auf freigegebenen Seiten immer angezeigt. Form, Farbe und Icon können oben angepasst werden.</p>
 						</td>
 					</tr>
 					<tr>
 						<th scope="row">Demo-Modus</th>
 						<td>
 							<label><input type="checkbox" name="demo_mode" value="1" <?php checked($settings['demo_mode'], 1); ?>> Ja, Banner immer anzeigen und Consent nicht speichern.</label>
-							<p class="description">Ignoriert vorhandene Consent-Cookies, loescht gespeicherte Werte im aktuellen Browser und ist fuer Vorschau-/Testzwecke gedacht.</p>
+							<p class="description">Ignoriert vorhandene Consent-Cookies, löscht gespeicherte Werte im aktuellen Browser und ist für Vorschau-/Testzwecke gedacht.</p>
 						</td>
 					</tr>
 				</table>
@@ -6379,7 +8127,7 @@ class Feuer_Cookie_Plugin {
 		$config_export = $this->get_configuration_export_json();
 		$active_tab    = $this->get_current_settings_tab();
 
-		$this->render_admin_header('Einstellungen', 'Marke, Texte, Links und Datenschutzregeln fuer Feuer-Cookie.');
+		$this->render_admin_header('Einstellungen', 'Marke, Texte, Links und Datenschutzregeln für Feuer-Cookie.');
 
 		?>
 		<form id="feuer-cookie-update-check-form" method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
@@ -6396,7 +8144,7 @@ class Feuer_Cookie_Plugin {
 			<div class="feuer-cookie-panel">
 				<p class="notice-inline notice-warning">
 					<strong>Wichtiger Hinweis:</strong>
-					Optionalen Diensten sollte erst nach ausdruecklicher Auswahl Zugriff gewaehrt werden. Hinterlegen Sie mindestens Impressum und Datenschutzerklaerung.
+					Optionalen Diensten sollte erst nach ausdrücklicher Auswahl Zugriff gewährt werden. Hinterlegen Sie mindestens Impressum und Datenschutzerklärung.
 				</p>
 
 				<div class="feuer-cookie-grid feuer-cookie-grid--cards feuer-cookie-settings-tools">
@@ -6407,23 +8155,23 @@ class Feuer_Cookie_Plugin {
 							<input type="checkbox" name="demo_mode" value="1" <?php checked($settings['demo_mode'], 1); ?>>
 							Banner immer anzeigen und Consent nicht speichern.
 						</label>
-						<p class="feuer-cookie-card__hint">Fuer Vorschau und Tests. Vorhandene Consent-Werte werden im aktuellen Browser ignoriert.</p>
+						<p class="feuer-cookie-card__hint">Für Vorschau und Tests. Vorhandene Consent-Werte werden im aktuellen Browser ignoriert.</p>
 					</div>
 
 					<div class="feuer-cookie-card">
 						<p class="feuer-cookie-card__label">Widerruf</p>
-						<h3 class="feuer-cookie-settings-tools__title">Einwilligung im Browser loeschen</h3>
-						<p class="feuer-cookie-card__hint">Loescht Consent-Cookies und LocalStorage nur im Browser, den Sie gerade benutzen. Besucher koennen das spaeter ueber das Cookie-Symbol erneut oeffnen.</p>
+						<h3 class="feuer-cookie-settings-tools__title">Einwilligung im Browser löschen</h3>
+						<p class="feuer-cookie-card__hint">Löscht Consent-Cookies und LocalStorage nur im Browser, den Sie gerade benutzen. Besucher können das später über das Cookie-Symbol erneut öffnen.</p>
 						<p class="feuer-cookie-settings-tools__actions">
-							<button type="button" class="button button-secondary" data-feuer-cookie-clear-browser-consent>Einwilligung jetzt loeschen</button>
+							<button type="button" class="button button-secondary" data-feuer-cookie-clear-browser-consent>Einwilligung jetzt löschen</button>
 						</p>
 						<p class="description" data-feuer-cookie-clear-browser-consent-result hidden></p>
 					</div>
 
 					<div class="feuer-cookie-card">
-						<p class="feuer-cookie-card__label">Kompatibilitaet</p>
-						<h3 class="feuer-cookie-settings-tools__title">WordPress 6.9 und PHP 8.0</h3>
-						<p class="feuer-cookie-card__hint">Die Mindestversionen sind im Plugin-Header, im Updater und im Release-Manifest hinterlegt. Updates kommen ueber <code><?php echo esc_html(FEUER_COOKIE_HOME_URL); ?></code>.</p>
+						<p class="feuer-cookie-card__label">Kompatibilität</p>
+						<h3 class="feuer-cookie-settings-tools__title">WordPress 7.1.5 und PHP 8.3</h3>
+						<p class="feuer-cookie-card__hint">Die Mindestversionen sind im Plugin-Header, im Updater und im Release-Manifest hinterlegt. Updates kommen über <code>wdmin.com</code>.</p>
 						<p class="feuer-cookie-settings-tools__actions">
 							<button type="submit" class="button button-secondary" form="feuer-cookie-update-check-form">Jetzt nach Updates suchen</button>
 						</p>
@@ -6431,14 +8179,11 @@ class Feuer_Cookie_Plugin {
 					</div>
 				</div>
 
-				<?php $this->render_settings_tabs_nav($active_tab); ?>
+				<?php // 2.0.3: Reiter stehen in der Bereichsleiste oben (Feuer_Cookie_Admin_Ui). ?>
 
 				<div class="feuer-cookie-settings-tabpanel">
 					<?php
 					switch ($active_tab) {
-						case 'banner':
-							$this->render_settings_banner_tab($settings);
-							break;
 
 						case 'services':
 							$this->render_settings_services_tab($categories, $vendors);
@@ -6446,15 +8191,13 @@ class Feuer_Cookie_Plugin {
 
 						case 'privacy':
 							$this->render_settings_privacy_tab($settings);
-							break;
-
-						case 'export':
 							$this->render_settings_export_tab($revision_log, $config_export);
 							break;
 
 						case 'general':
 						default:
 							$this->render_settings_general_tab($settings);
+							$this->render_settings_banner_tab($settings);
 							break;
 					}
 					?>
@@ -6485,7 +8228,7 @@ class Feuer_Cookie_Plugin {
 				<td>
 					<div class="feuer-cookie-media-field">
 						<input type="url" name="logo_url" id="logo_url" class="regular-text" value="<?php echo esc_attr($settings['logo_url']); ?>">
-						<button type="button" class="button" data-feuer-cookie-media data-target="#logo_url">Bild auswaehlen</button>
+						<button type="button" class="button" data-feuer-cookie-media data-target="#logo_url">Bild auswählen</button>
 					</div>
 					<?php if (! empty($settings['logo_url'])) : ?>
 						<img src="<?php echo esc_url($settings['logo_url']); ?>" alt="" class="feuer-cookie-logo-preview">
@@ -6496,7 +8239,7 @@ class Feuer_Cookie_Plugin {
 				<th scope="row"><label for="consent_revision">Einwilligungs-Revision</label></th>
 				<td>
 					<input type="text" name="consent_revision" id="consent_revision" class="regular-text" value="<?php echo esc_attr($settings['consent_revision']); ?>">
-					<p class="description">Aendern, wenn sich Rechtstexte, Empfaenger oder Zwecke der Datenverarbeitung wesentlich aendern.</p>
+					<p class="description">Ändern, wenn sich Rechtstexte, Empfänger oder Zwecke der Datenverarbeitung wesentlich ändern.</p>
 				</td>
 			</tr>
 			<tr>
@@ -6517,14 +8260,14 @@ class Feuer_Cookie_Plugin {
 			<div class="feuer-cookie-card">
 				<p class="feuer-cookie-card__label">Technische Basis</p>
 				<h3 class="feuer-cookie-settings-tools__title">Mindestversionen fest hinterlegt</h3>
-				<p class="feuer-cookie-card__hint">WordPress mindestens <code><?php echo esc_html(FEUER_COOKIE_MIN_WP_VERSION); ?></code>, PHP mindestens <code><?php echo esc_html(FEUER_COOKIE_MIN_PHP_VERSION); ?></code>. Diese Werte werden auch fuer Updates und Release-Dateien verwendet.</p>
+				<p class="feuer-cookie-card__hint">WordPress mindestens <code><?php echo esc_html(FEUER_COOKIE_MIN_WP_VERSION); ?></code>, PHP mindestens <code><?php echo esc_html(FEUER_COOKIE_MIN_PHP_VERSION); ?></code>. Diese Werte werden auch für Updates und Release-Dateien verwendet.</p>
 				<p class="feuer-cookie-card__hint">Suchmaschinen und bekannte Robots erhalten kein Consent-Popup und keine geblockten eingebetteten Inhalte, damit die Indexierung sauber durchlaufen kann.</p>
 			</div>
 			<div class="feuer-cookie-card">
 				<p class="feuer-cookie-card__label">Update-Kanal</p>
 				<h3 class="feuer-cookie-settings-tools__title">Offizielle Seite</h3>
-				<p class="feuer-cookie-card__hint"><a href="<?php echo esc_url(FEUER_COOKIE_HOME_URL); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html(FEUER_COOKIE_HOME_URL); ?></a></p>
-				<p class="feuer-cookie-card__hint">Der Plugin-Link und der Auto-Update-Kanal zeigen auf die offizielle Seite von Walter Färber / wdmin.com.</p>
+				<p class="feuer-cookie-card__hint"><a href="<?php echo esc_url(FEUER_COOKIE_AUTHOR_URL); ?>" target="_blank" rel="noopener noreferrer">wdmin.com</a></p>
+				<p class="feuer-cookie-card__hint">Updates kommen von wdmin.com, per HTTPS und mit SHA-256-Prüfung. Bei der Update-Suche sendet Feuer-Cookie nur seinen Namen und die Versionsnummer, keine Adresse dieser Website und keine Ordnerangaben.</p>
 			</div>
 		</div>
 		<?php
@@ -6538,7 +8281,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_settings_banner_tab($settings) {
 		?>
-		<h2>Consent-Banner und Wiederoeffnen-Button</h2>
+		<h2>Consent-Banner und Wiederöffnen-Button</h2>
 		<table class="form-table">
 			<tr>
 				<th scope="row"><label for="consent_template">Layout Sperrseite</label></th>
@@ -6548,7 +8291,7 @@ class Feuer_Cookie_Plugin {
 						<option value="kontrollkarte" <?php selected($settings['consent_template'], 'kontrollkarte'); ?>>Kontrollkarte</option>
 						<option value="sicherheitsleiste" <?php selected($settings['consent_template'], 'sicherheitsleiste'); ?>>Sicherheitsleiste</option>
 					</select>
-					<p class="description">Wirkt nur auf die IP-Sperrseite, nicht auf das regulaere Consent-Banner.</p>
+					<p class="description">Wirkt nur auf die IP-Sperrseite, nicht auf das reguläre Consent-Banner.</p>
 				</td>
 			</tr>
 			<tr>
@@ -6559,7 +8302,102 @@ class Feuer_Cookie_Plugin {
 							<option value="<?php echo esc_attr($layout_key); ?>" <?php selected($settings['banner_layout'], $layout_key); ?>><?php echo esc_html($layout_label); ?></option>
 						<?php endforeach; ?>
 					</select>
-					<p class="description">Mehrere Varianten fuer unten, oben, Mitte und kompakte Darstellungen.</p>
+					<p class="description">Empfohlen: schlichte Leiste unten. Auf Smartphones passt sich jede Position automatisch an.</p>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row">Anzeige Banner</th>
+				<td>
+					<fieldset>
+						<label style="display:block;margin-bottom:6px;"><input type="radio" name="banner_display_mode" value="overlay" <?php checked($settings['banner_display_mode'], 'overlay'); ?>> Seite abdecken: Hintergrund wird abgedunkelt, die Seite lässt sich erst nach der Auswahl bedienen und scrollen</label>
+						<label style="display:block;"><input type="radio" name="banner_display_mode" value="docked" <?php checked($settings['banner_display_mode'], 'docked'); ?>> Unten andocken: Banner bleibt unten sichtbar, die Seite bleibt bedienbar und scrollbar</label>
+					</fieldset>
+					<p class="description">Optionale Dienste bleiben in beiden Fällen gesperrt, bis der Besucher zustimmt.</p>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="button_style_accept">Knopf „Alle akzeptieren“</label></th>
+				<td>
+					<select name="button_style_accept" id="button_style_accept" data-fc-btn-control="button_style_accept">
+						<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+							<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_accept'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="button_style_decline">Knopf „Nur notwendige“</label></th>
+				<td>
+					<select name="button_style_decline" id="button_style_decline" data-fc-btn-control="button_style_decline">
+						<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+							<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_decline'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="button_style_settings">Knopf „Einstellungen“</label></th>
+				<td>
+					<select name="button_style_settings" id="button_style_settings" data-fc-btn-control="button_style_settings">
+						<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+							<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_style_settings'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+						<?php endforeach; ?>
+					</select>
+					<p class="description">Gilt im Einstellungsdialog auch für „Auswahl speichern“ (dort nie als reiner Link).</p>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="button_shape">Form der Knöpfe</label></th>
+				<td>
+					<select name="button_shape" id="button_shape" data-fc-btn-control="button_shape">
+						<?php foreach ($this->get_button_options('shape') as $fc_key => $fc_label) : ?>
+							<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_shape'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="button_text">Schrift der Knöpfe</label></th>
+				<td>
+					<select name="button_text" id="button_text" data-fc-btn-control="button_text">
+						<?php foreach ($this->get_button_options('text') as $fc_key => $fc_label) : ?>
+							<option value="<?php echo esc_attr($fc_key); ?>" <?php selected($settings['button_text'], $fc_key); ?>><?php echo esc_html($fc_label); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</td>
+			</tr>
+			<tr>
+				<th scope="row">Vorschau Knöpfe</th>
+				<td>
+					<div class="fc-btn-preview" data-fc-btn-preview>
+						<button type="button" class="fc-btn" data-fc-btn-role="settings" tabindex="-1">Einstellungen</button>
+						<button type="button" class="fc-btn" data-fc-btn-role="decline" tabindex="-1"><?php echo esc_html($settings['decline_label']); ?></button>
+						<button type="button" class="fc-btn" data-fc-btn-role="accept" tabindex="-1"><?php echo esc_html($settings['accept_label']); ?></button>
+					</div>
+					<p class="description">Die Vorschau ändert sich sofort beim Auswählen. Übersicht aller Designs:</p>
+					<div class="fc-btn-gallery">
+						<?php foreach ($this->get_button_options('style') as $fc_key => $fc_label) : ?>
+							<figure><div class="fc-btn-preview"><button type="button" class="fc-btn fc-btn--<?php echo esc_attr($fc_key); ?> fc-btn-shape--square fc-btn-text--normal" data-fc-btn-gallery tabindex="-1">Beispiel</button></div><figcaption><?php echo esc_html($fc_label); ?></figcaption></figure>
+						<?php endforeach; ?>
+					</div>
+					<script>
+					(function () {
+						var form = document.currentScript.closest('form');
+						if (!form) { return; }
+						function val(name) { var el = form.querySelector('[name="' + name + '"]'); return el ? el.value : ''; }
+						function update() {
+							var shape = val('button_shape'), text = val('button_text');
+							form.querySelectorAll('[data-fc-btn-role]').forEach(function (b) {
+								b.className = 'fc-btn fc-btn--' + val('button_style_' + b.getAttribute('data-fc-btn-role')) + ' fc-btn-shape--' + shape + ' fc-btn-text--' + text;
+							});
+							form.querySelectorAll('[data-fc-btn-gallery]').forEach(function (b) {
+								b.className = b.className.replace(/fc-btn-shape--\w+/, 'fc-btn-shape--' + shape).replace(/fc-btn-text--\w+/, 'fc-btn-text--' + text);
+							});
+						}
+						form.querySelectorAll('[data-fc-btn-control]').forEach(function (el) { el.addEventListener('change', update); });
+						update();
+					}());
+					</script>
 				</td>
 			</tr>
 			<tr>
@@ -6617,7 +8455,7 @@ class Feuer_Cookie_Plugin {
 							<option value="<?php echo esc_attr($color_key); ?>" <?php selected($settings['panel_button_color'], $color_key); ?>><?php echo esc_html($color_label); ?></option>
 						<?php endforeach; ?>
 					</select>
-					<p class="description">Mehrere vordefinierte Farbstimmungen fuer unterschiedliche Marken- oder Theme-Farben.</p>
+					<p class="description">Mehrere vordefinierte Farbstimmungen für unterschiedliche Marken- oder Theme-Farben.</p>
 				</td>
 			</tr>
 			<tr>
@@ -6628,7 +8466,7 @@ class Feuer_Cookie_Plugin {
 							<option value="<?php echo esc_attr($icon_key); ?>" <?php selected($settings['panel_button_icon'], $icon_key); ?>><?php echo esc_html($icon_label); ?></option>
 						<?php endforeach; ?>
 					</select>
-					<p class="description">Keks, Schild, Zahnrad, Schloss oder Chart fuer die Wiederoeffnen-Schaltflaeche.</p>
+					<p class="description">Keks, Schild, Zahnrad, Schloss oder Chart für die Wiederöffnen-Schaltfläche.</p>
 				</td>
 			</tr>
 			<tr>
@@ -6636,7 +8474,7 @@ class Feuer_Cookie_Plugin {
 				<td><input type="text" name="service_allow_label" id="service_allow_label" class="regular-text" value="<?php echo esc_attr($settings['service_allow_label']); ?>"></td>
 			</tr>
 			<tr>
-				<th scope="row"><label for="delete_label">Button Einwilligung loeschen</label></th>
+				<th scope="row"><label for="delete_label">Button Einwilligung löschen</label></th>
 				<td><input type="text" name="delete_label" id="delete_label" class="regular-text" value="<?php echo esc_attr($settings['delete_label']); ?>"></td>
 			</tr>
 		</table>
@@ -6665,13 +8503,13 @@ class Feuer_Cookie_Plugin {
 		}
 		?>
 		<h2>Kategorien und Dienste</h2>
-		<p class="description">Diese Liste wird aus den Plugin-Standards, registrierten Diensten und dem letzten Diagnosescan aufgebaut. Nach Aenderungen an Theme oder Plugins bitte die Diagnose erneut starten.</p>
+		<p class="description">Diese Liste wird aus den Plugin-Standards, registrierten Diensten und dem letzten Diagnosescan aufgebaut. Nach Änderungen an Theme oder Plugins bitte die Diagnose erneut starten.</p>
 
 		<div class="feuer-cookie-grid feuer-cookie-grid--cards feuer-cookie-settings-notes">
 			<div class="feuer-cookie-card">
 				<p class="feuer-cookie-card__label">Kategorien</p>
 				<p class="feuer-cookie-card__value"><?php echo esc_html(number_format_i18n(count($categories))); ?></p>
-				<p class="feuer-cookie-card__hint">Alle Consent-Bereiche, die im Banner angezeigt werden koennen.</p>
+				<p class="feuer-cookie-card__hint">Alle Consent-Bereiche, die im Banner angezeigt werden können.</p>
 			</div>
 			<div class="feuer-cookie-card">
 				<p class="feuer-cookie-card__label">Dienste gesamt</p>
@@ -6737,19 +8575,29 @@ class Feuer_Cookie_Plugin {
 				<th scope="row"><label for="cookie_name">Cookie-Name</label></th>
 				<td>
 					<input type="text" name="cookie_name" id="cookie_name" class="regular-text" value="<?php echo esc_attr($settings['cookie_name']); ?>">
-					<p class="description">Basename fuer Consent-, Revisions-, Praeferenz- und Session-Cookies.</p>
+					<p class="description">Basename für Consent-, Revisions-, Präferenz- und Session-Cookies.</p>
 				</td>
 			</tr>
 			<tr>
 						<th scope="row"><label for="consent_event_retention_days">Aufbewahrung Consent- und Sicherheitsereignisse (Tage)</label></th>
 				<td>
 					<input type="number" min="30" max="1825" name="consent_event_retention_days" id="consent_event_retention_days" value="<?php echo esc_attr((string) ($settings['consent_event_retention_days'] ?? 365)); ?>">
-					<p class="description">Consent-Entscheidungen koennen laenger als normale Rohereignisse aufbewahrt werden.</p>
+					<p class="description">Consent-Entscheidungen können länger als normale Rohereignisse aufbewahrt werden.</p>
 				</td>
 			</tr>
 			<tr>
-				<th scope="row"><label for="consent_cookie_days">Laufzeit Consent-Cookie (Tage)</label></th>
-				<td><input type="number" min="1" max="3650" name="consent_cookie_days" id="consent_cookie_days" value="<?php echo esc_attr((string) $settings['consent_cookie_days']); ?>"></td>
+				<th scope="row"><label for="consent_cookie_days">Gültigkeit der Einwilligung (Tage)</label></th>
+				<td><input type="number" min="1" max="3650" name="consent_cookie_days" id="consent_cookie_days" value="<?php echo esc_attr((string) $settings['consent_cookie_days']); ?>"><p class="description">Danach fragt der Banner erneut nach. Empfohlen: 365 Tage (12 Monate).</p></td>
+			</tr>
+			<tr>
+				<th scope="row"><label for="visitor_ip_mode">IP in einwilligungsbasierter Statistik</label></th>
+				<td><select name="visitor_ip_mode" id="visitor_ip_mode">
+					<option value="none" <?php selected((string) ($settings['visitor_ip_mode'] ?? 'masked'), 'none'); ?>>Nicht speichern</option>
+					<option value="masked" <?php selected((string) ($settings['visitor_ip_mode'] ?? 'masked'), 'masked'); ?>>Gekürzt speichern (/24 IPv4, /48 IPv6)</option>
+					<option value="full" <?php selected((string) ($settings['visitor_ip_mode'] ?? 'masked'), 'full'); ?>>Vollständig · nur mit informierter Einwilligung</option>
+				</select>
+				<p><label><input type="checkbox" name="visitor_ip_full_legal_confirm" value="1"> Ich bestätige die dokumentierte Rechtsgrundlage, transparente Datenschutzerklärung und Zweckbindung für eine vollständige IP-Protokollierung.</label></p>
+				<p class="description">Standard: gekürzte IP nur nach Statistik-Einwilligung. Vollständige IP wird nach spätestens 7 Tagen aus Statistikereignissen gelöscht. Auch die IP gilt als personenbezogenes Datum. Ein Wechsel erzwingt eine erneute Einwilligung.</p></td>
 			</tr>
 			<tr>
 				<th scope="row"><label for="analytics_retention_days">Aufbewahrung Statistikdaten (Tage)</label></th>
@@ -6789,7 +8637,7 @@ class Feuer_Cookie_Plugin {
 			<tr>
 				<th scope="row">Cookie-Icon im Frontend</th>
 				<td>
-					<p>Die Wiederoeffnen-Schaltflaeche wird auf freigegebenen Seiten immer angezeigt. Form, Farbe und Icon koennen in der Registerkarte Banner angepasst werden.</p>
+					<p>Die Wiederöffnen-Schaltfläche wird auf freigegebenen Seiten immer angezeigt. Form, Farbe und Icon können auf dem Reiter „Banner &amp; Texte“ angepasst werden.</p>
 				</td>
 			</tr>
 		</table>
@@ -6803,7 +8651,7 @@ class Feuer_Cookie_Plugin {
 			<div class="feuer-cookie-card">
 				<p class="feuer-cookie-card__label">Betrieb</p>
 				<h3 class="feuer-cookie-settings-tools__title">Consent sauber blockieren</h3>
-				<p class="feuer-cookie-card__hint">Mit <code>Strikt blockieren</code> bleiben erkannte externe Ressourcen bis zur Einwilligung gesperrt. Das ist fuer echte Compliance die sichere Voreinstellung.</p>
+				<p class="feuer-cookie-card__hint">Mit <code>Strikt blockieren</code> bleiben erkannte externe Ressourcen bis zur Einwilligung gesperrt. Das ist für echte Compliance die sichere Voreinstellung.</p>
 			</div>
 		</div>
 		<?php
@@ -6849,7 +8697,7 @@ class Feuer_Cookie_Plugin {
 
 			<div class="feuer-cookie-panel feuer-cookie-panel--nested">
 				<h2>Export der Konfiguration</h2>
-				<p class="description">Diese JSON-Ausgabe enthaelt Bannertexte, Kategorien, Dienste, Betriebsparameter und das Revisionsjournal.</p>
+				<p class="description">Diese JSON-Ausgabe enthält Bannertexte, Kategorien, Dienste, Betriebsparameter und das Revisionsjournal.</p>
 				<textarea class="large-text code" rows="18" readonly><?php echo esc_textarea($config_export); ?></textarea>
 			</div>
 		</div>
@@ -6862,20 +8710,21 @@ class Feuer_Cookie_Plugin {
 	 * @return void
 	 */
 	public function render_docs_page() {
-		$this->render_admin_header('Dokumentation', 'Projektdateien und interne Leitlinien für den Betrieb des Plugins.');
-
-		$guide_path   = FEUER_COOKIE_PATH . 'ANLEITUNG.md';
-		$history_path = FEUER_COOKIE_PATH . 'HISTORIE.md';
+		$this->render_admin_header('Dokumentation', 'Unterlagen und Hinweise für den Betrieb des Plugins.');
 
 		?>
 		<div class="feuer-cookie-grid feuer-cookie-grid--two">
 			<div class="feuer-cookie-panel">
-				<h2>Projektdateien</h2>
-				<ul class="feuer-cookie-notes">
-					<li><code><?php echo esc_html($guide_path); ?></code></li>
-					<li><code><?php echo esc_html($history_path); ?></code></li>
-				</ul>
-				<p>Diese Dateien gehören zum Plugin-Paket und dokumentieren Funktionsumfang, Rechtshinweise, Einrichtung und Versionsentwicklung vollständig auf Deutsch.</p>
+				<h2>Unterlagen im Plugin</h2>
+				<table class="widefat striped">
+					<tbody>
+						<tr><td><code>ANLEITUNG.md</code></td><td>Funktionsumfang, Einrichtung und Rechtshinweise</td></tr>
+						<tr><td><code>SEO-ANLEITUNG-DE.md</code></td><td>SEO-Audit, Sitemap und Search Console</td></tr>
+						<tr><td><code>CHANGELOG.md</code></td><td>Alle Änderungen, auch unter <a href="<?php echo esc_url(admin_url('admin.php?page=feuer-cookie-changelog')); ?>">Hilfe → Änderungen</a></td></tr>
+						<tr><td><code>HISTORIE.md</code></td><td>Frühe Versionsgeschichte</td></tr>
+					</tbody>
+				</table>
+				<p class="description">Die Dateien liegen im Plugin-Ordner <code>feuer-cookie</code> und sind vollständig auf Deutsch.</p>
 			</div>
 
 			<div class="feuer-cookie-panel">
@@ -6913,12 +8762,13 @@ class Feuer_Cookie_Plugin {
 	 * @param string $subtitle Subtitle text.
 	 * @return void
 	 */
-	private function render_admin_header($title, $subtitle) {
+	public function render_admin_header($title, $subtitle) {
 		$notice = sanitize_key(wp_unslash($_GET['feuer_cookie_notice'] ?? ''));
 
 		echo '<div class="wrap feuer-cookie-admin">';
 		echo '<h1>' . esc_html($title) . '</h1>';
 		echo '<p class="description feuer-cookie-admin__intro">' . esc_html($subtitle) . '</p>';
+		echo '<p class="feuer-cookie-admin__credit" style="margin:-4px 0 12px;font-size:12px;color:#646970;">Feuer-Cookie ' . esc_html(FEUER_COOKIE_VERSION) . ' · Entwickler: ' . esc_html(FEUER_COOKIE_AUTHOR) . ' · <a href="' . esc_url(FEUER_COOKIE_AUTHOR_URL) . '" target="_blank" rel="noopener">wdmin.com</a></p>';
 
 		if ($notice) {
 			echo '<div class="notice ' . esc_attr($this->notice_css_class($notice)) . ' is-dismissible"><p>' . esc_html($this->notice_label($notice)) . '</p></div>';
@@ -6930,7 +8780,7 @@ class Feuer_Cookie_Plugin {
 	 *
 	 * @return void
 	 */
-	private function render_admin_footer() {
+	public function render_admin_footer() {
 		echo '</div>';
 	}
 
@@ -6963,7 +8813,7 @@ class Feuer_Cookie_Plugin {
 		global $wpdb;
 
 		$hours   = max(1, (int) $hours);
-		$end_ts  = current_time('timestamp');
+		$end_ts  = time();
 		$end_ts -= ((int) wp_date('i', $end_ts) * MINUTE_IN_SECONDS) + (int) wp_date('s', $end_ts);
 		$start_ts    = $end_ts - (($hours - 1) * HOUR_IN_SECONDS);
 		$start_label = wp_date('Y-m-d H:i:s', $start_ts);
@@ -7010,7 +8860,7 @@ class Feuer_Cookie_Plugin {
 		global $wpdb;
 
 		$days              = max(1, min(30, (int) $days));
-		$end_ts            = current_time('timestamp');
+		$end_ts            = time();
 		$start_ts          = $end_ts - (($days - 1) * DAY_IN_SECONDS);
 		$start_day         = wp_date('Y-m-d', $start_ts);
 		$daily_stats_table = $this->table_sql('daily_stats');
@@ -7115,6 +8965,7 @@ class Feuer_Cookie_Plugin {
 
 		$limit        = max(1, (int) $limit);
 		$events_table = $this->table_sql('events');
+		$next_day = (new DateTimeImmutable($day, wp_timezone()))->modify('+1 day')->format('Y-m-d');
 
 		return $wpdb->get_results(
 			$wpdb->prepare(
@@ -7122,11 +8973,12 @@ class Feuer_Cookie_Plugin {
 				FROM {$events_table}
 				WHERE request_type = 'page_view'
 					AND is_robot = 0
-					AND DATE(created_at) = %s
+					AND created_at >= %s AND created_at < %s
 				GROUP BY request_path
 				ORDER BY hits DESC, request_path ASC
 				LIMIT %d",
-				$day,
+				$day . ' 00:00:00',
+				$next_day . ' 00:00:00',
 				$limit
 			),
 			ARRAY_A
@@ -7145,7 +8997,7 @@ class Feuer_Cookie_Plugin {
 
 		$days         = max(1, (int) $days);
 		$limit        = max(1, (int) $limit);
-		$since        = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since        = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 
 		return $wpdb->get_results(
@@ -7183,7 +9035,7 @@ class Feuer_Cookie_Plugin {
 	private function get_top_country_rows($days = 30, $limit = 24) {
 		global $wpdb;
 
-		$since = wp_date('Y-m-d H:i:s', current_time('timestamp') - (max(1, (int) $days) * DAY_IN_SECONDS));
+		$since = wp_date('Y-m-d H:i:s', time() - (max(1, (int) $days) * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 
 		return $wpdb->get_results(
@@ -7214,7 +9066,7 @@ class Feuer_Cookie_Plugin {
 		$results = array();
 
 		foreach ($periods as $days => $label) {
-			$since = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+			$since = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 			$row = $wpdb->get_row(
 				$wpdb->prepare(
 					"SELECT COUNT(*) AS views, COUNT(DISTINCT session_token) AS visitors
@@ -7240,7 +9092,7 @@ class Feuer_Cookie_Plugin {
 	private function get_screen_dimension_rows($days = 30, $limit = 8) {
 		global $wpdb;
 
-		$since = wp_date('Y-m-d H:i:s', current_time('timestamp') - (max(1, (int) $days) * DAY_IN_SECONDS));
+		$since = wp_date('Y-m-d H:i:s', time() - (max(1, (int) $days) * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 		$rows = $wpdb->get_results(
 			$wpdb->prepare("SELECT meta_json FROM {$events_table} WHERE request_type = 'page_engagement' AND is_robot = 0 AND created_at >= %s ORDER BY created_at DESC LIMIT 5000", $since),
@@ -7280,13 +9132,14 @@ class Feuer_Cookie_Plugin {
 	private function get_external_referrer_source_rows($days = 30, $limit = 12) {
 		global $wpdb;
 
-		$since = wp_date('Y-m-d H:i:s', current_time('timestamp') - (max(1, (int) $days) * DAY_IN_SECONDS));
+		$since = wp_date('Y-m-d H:i:s', time() - (max(1, (int) $days) * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 		$site_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT referrer_url FROM {$events_table}
-				WHERE request_type = 'page_view' AND is_robot = 0 AND referrer_url <> '' AND created_at >= %s
+				"SELECT referrer_path, referrer_url FROM {$events_table}
+				WHERE request_type = 'page_view' AND is_robot = 0
+				AND (referrer_path <> '' OR referrer_url <> '') AND created_at >= %s
 				ORDER BY created_at DESC LIMIT 5000",
 				$since
 			),
@@ -7295,7 +9148,11 @@ class Feuer_Cookie_Plugin {
 		$sources = array();
 
 		foreach ($rows as $row) {
-			$host = strtolower((string) wp_parse_url((string) ($row['referrer_url'] ?? ''), PHP_URL_HOST));
+			// New events store only a domain; legacy events may contain a full URL.
+			$stored_host = strtolower((string) ($row['referrer_path'] ?? ''));
+			$host = preg_match('/^[a-z0-9.-]+$/i', $stored_host)
+				? $stored_host
+				: strtolower((string) wp_parse_url((string) ($row['referrer_url'] ?? ''), PHP_URL_HOST));
 
 			if (! $host || $host === $site_host || (strlen($host) > strlen($site_host) && substr($host, -strlen('.' . $site_host)) === '.' . $site_host)) {
 				continue;
@@ -7366,7 +9223,7 @@ class Feuer_Cookie_Plugin {
 
 		$days         = max(1, (int) $days);
 		$limit        = max(1, (int) $limit);
-		$since        = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since        = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 		$rows         = $wpdb->get_results(
 			$wpdb->prepare(
@@ -7404,7 +9261,7 @@ class Feuer_Cookie_Plugin {
 
 		$days         = max(1, (int) $days);
 		$limit        = max(1, (int) $limit);
-		$since        = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since        = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 		$rows         = $wpdb->get_results(
 			$wpdb->prepare(
@@ -7486,7 +9343,7 @@ class Feuer_Cookie_Plugin {
 
 		$days        = max(1, (int) $days);
 		$limit       = max(1, (int) $limit);
-		$since       = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since       = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 
 		return $wpdb->get_results(
@@ -7519,7 +9376,7 @@ class Feuer_Cookie_Plugin {
 
 		$days         = max(1, (int) $days);
 		$limit        = max(1, (int) $limit);
-		$since        = wp_date('Y-m-d H:i:s', current_time('timestamp') - ($days * DAY_IN_SECONDS));
+		$since        = wp_date('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
 		$events_table = $this->table_sql('events');
 		$rows         = $wpdb->get_results(
 			$wpdb->prepare(
@@ -7536,7 +9393,7 @@ class Feuer_Cookie_Plugin {
 		);
 		$aggregates = array();
 
-		foreach ($rows as $row) {
+		foreach ((array) $rows as $row) {
 			$path = (string) ($row['request_path'] ?? '/');
 			$meta = json_decode((string) ($row['meta_json'] ?? ''), true);
 
@@ -7646,7 +9503,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_hourly_area_chart($series) {
 		if (empty($series)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe fuer das Diagramm vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe für das Diagramm vorhanden.</div>';
 			return;
 		}
 
@@ -7684,7 +9541,7 @@ class Feuer_Cookie_Plugin {
 		$line_path = $this->build_svg_path_from_points($points);
 
 		if (empty($line_path)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe fuer das Diagramm vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe für das Diagramm vorhanden.</div>';
 			return;
 		}
 
@@ -7733,7 +9590,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_daily_area_chart($series, $selected_day) {
 		if (empty($series)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Tageswerte fuer das Diagramm vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Tageswerte für das Diagramm vorhanden.</div>';
 			return;
 		}
 
@@ -7778,7 +9635,7 @@ class Feuer_Cookie_Plugin {
 		$line_path = $this->build_svg_path_from_points($points);
 
 		if (empty($line_path)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Tageswerte fuer das Diagramm vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Tageswerte für das Diagramm vorhanden.</div>';
 			return;
 		}
 
@@ -7828,7 +9685,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_page_bar_chart($pages) {
 		if (empty($pages)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe fuer dieses Ranking vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Seitenaufrufe für dieses Ranking vorhanden.</div>';
 			return;
 		}
 
@@ -7868,7 +9725,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_ip_bar_chart($ips) {
 		if (empty($ips)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine IP-Daten fuer dieses Ranking vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine IP-Daten für dieses Ranking vorhanden.</div>';
 			return;
 		}
 
@@ -7963,7 +9820,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_generic_bar_chart($rows) {
 		if (empty($rows)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Daten fuer dieses Ranking vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Daten für dieses Ranking vorhanden.</div>';
 			return;
 		}
 
@@ -8002,7 +9859,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_duration_bar_chart($pages) {
 		if (empty($pages)) {
-			echo '<div class="feuer-cookie-chart__empty">Noch keine Aufenthaltszeiten fuer dieses Ranking vorhanden.</div>';
+			echo '<div class="feuer-cookie-chart__empty">Noch keine Aufenthaltszeiten für dieses Ranking vorhanden.</div>';
 			return;
 		}
 
@@ -8040,7 +9897,7 @@ class Feuer_Cookie_Plugin {
 	 * @param string $path Request path.
 	 * @return string
 	 */
-	private function format_admin_path_label($path) {
+	public function format_admin_path_label($path) {
 		$path = trim($path);
 
 		if ('' === $path) {
@@ -8060,7 +9917,7 @@ class Feuer_Cookie_Plugin {
 	 * @param int $seconds Seconds.
 	 * @return string
 	 */
-	private function format_seconds_compact($seconds) {
+	public function format_seconds_compact($seconds) {
 		$seconds = max(0, (int) $seconds);
 
 		if ($seconds < 60) {
@@ -8135,7 +9992,7 @@ class Feuer_Cookie_Plugin {
 	 */
 	private function render_consent_visitors_table($visitors, $mode = 'optional') {
 		$empty = 'necessary' === $mode
-			? 'Noch keine Besucher mit ausschliesslich erforderlichen Diensten vorhanden.'
+			? 'Noch keine Besucher mit ausschließlich erforderlichen Diensten vorhanden.'
 			: 'Noch keine Besucher mit optionaler Freigabe vorhanden.';
 		?>
 		<table class="widefat striped">
@@ -8145,7 +10002,7 @@ class Feuer_Cookie_Plugin {
 					<th>Entscheidung</th>
 					<th>Pfad</th>
 					<th>IP</th>
-					<th>Geraet</th>
+					<th>Gerät</th>
 					<th>Browser</th>
 					<th>System</th>
 				</tr>
@@ -8195,7 +10052,7 @@ class Feuer_Cookie_Plugin {
 			case 'consent_necessary':
 				return 'Nur erforderlich';
 			case 'consent_deleted':
-				return 'Einwilligung geloescht';
+				return 'Einwilligung gelöscht';
 			default:
 				return $type;
 		}
@@ -8261,6 +10118,7 @@ class Feuer_Cookie_Plugin {
 					<th>Status</th>
 					<th>Pfad</th>
 					<th>Referrer</th>
+					<th>Land</th>
 					<th>IP</th>
 					<th>Meta</th>
 					<th>Robot</th>
@@ -8283,6 +10141,7 @@ class Feuer_Cookie_Plugin {
 								</div>
 							</td>
 							<td><?php echo esc_html((string) $event['referrer_path']); ?></td>
+							<td><?php echo esc_html((string) ($event['country_code'] ?? '')); ?></td>
 							<td><code><?php echo esc_html((string) $event['ip_address']); ?></code></td>
 							<td><?php echo esc_html($this->format_event_meta_summary($event)); ?></td>
 							<td><?php echo ! empty($event['is_robot']) ? 'Ja' : 'Nein'; ?></td>
@@ -8290,7 +10149,7 @@ class Feuer_Cookie_Plugin {
 						</tr>
 					<?php endforeach; ?>
 				<?php else : ?>
-					<tr><td colspan="9">Noch keine Ereignisse vorhanden.</td></tr>
+					<tr><td colspan="10">Noch keine Ereignisse vorhanden.</td></tr>
 				<?php endif; ?>
 			</tbody>
 		</table>
@@ -8313,17 +10172,17 @@ class Feuer_Cookie_Plugin {
 			case 'blocked_deleted':
 				return 'Die IP-Sperre wurde entfernt.';
 			case 'diagnostics_run':
-				return 'Die Autodiagnose wurde ausgefuehrt.';
+				return 'Die Autodiagnose wurde ausgeführt.';
 			case 'seo_audit_run':
-				return 'Der SEO-Audit wurde ausgefuehrt.';
+				return 'Der SEO-Audit wurde ausgeführt.';
 			case 'update_available':
 				return 'Auf dem Update-Server wurde eine neuere Plugin-Version gefunden. WordPress zeigt das Update jetzt in der Plugin-Verwaltung an.';
 			case 'update_current':
 				return 'Es wurde erfolgreich nach Updates gesucht. Die installierte Version ist aktuell.';
 			case 'update_check_failed':
-				return 'Die Update-Pruefung konnte nicht abgeschlossen werden. Bitte pruefen Sie die Erreichbarkeit von wdmin.com und versuchen Sie es erneut.';
+				return 'Die Update-Prüfung konnte nicht abgeschlossen werden. Bitte prüfen Sie die Erreichbarkeit von wdmin.com und versuchen Sie es erneut.';
 			default:
-				return 'Aenderungen wurden uebernommen.';
+				return 'Änderungen wurden übernommen.';
 		}
 	}
 

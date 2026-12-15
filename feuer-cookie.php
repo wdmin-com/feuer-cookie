@@ -1,48 +1,90 @@
 <?php
 /**
  * Plugin Name: Feuer-Cookie
- * Plugin URI: https://wdmin.com/plugins/feuer-cookie/
- * Description: Konfigurierbarer Cookie-Consent-Banner mit Dienst-Blocking, Diagnose und Datenschutzfunktionen fuer WordPress.
- * Version: 1.27.18
+ * Plugin URI: https://wdmin.com/projekt/plugins/feuer-cookie/
+ * Description: Konfigurierbarer Cookie-Consent-Banner mit Dienst-Blocking, Diagnose und Datenschutzfunktionen für WordPress.
+ * Version: 2.0.7
  * Author: Walter Färber
  * Author URI: https://wdmin.com
  * License: Proprietary - personal permission required
  * Copyright: 2026 Walter Färber, wdmin.com
- * Update URI: https://wdmin.com/plugins/feuer-cookie/
+ * Update URI: https://wdmin.com
  * Text Domain: feuer-cookie
- * Requires at least: 6.9
- * Requires PHP: 8.0
+ * Requires at least: 7.1.5
+ * Requires PHP: 8.3
  */
 
 if (! defined('ABSPATH')) {
 	exit;
 }
 
-define('FEUER_COOKIE_VERSION', '1.27.18');
-define('FEUER_COOKIE_MIN_WP_VERSION', '6.9');
-define('FEUER_COOKIE_MIN_PHP_VERSION', '8.0');
+define('FEUER_COOKIE_VERSION', '2.0.7');
+define('FEUER_COOKIE_MIN_WP_VERSION', '7.1.5');
+define('FEUER_COOKIE_MIN_PHP_VERSION', '8.3');
 define('FEUER_COOKIE_FILE', __FILE__);
 define('FEUER_COOKIE_PATH', plugin_dir_path(__FILE__));
 define('FEUER_COOKIE_URL', plugin_dir_url(__FILE__));
 define('FEUER_COOKIE_SLUG', 'feuer-cookie');
-define('FEUER_COOKIE_HOME_URL', 'https://wdmin.com/plugins/feuer-cookie/');
+define('FEUER_COOKIE_HOME_URL', 'https://wdmin.com/projekt/plugins/feuer-cookie/');
 define('FEUER_COOKIE_AUTHOR_URL', 'https://wdmin.com');
-define('FEUER_COOKIE_UPDATE_MANIFEST_URL', FEUER_COOKIE_HOME_URL . 'release/latest/update.json');
+define('FEUER_COOKIE_AUTHOR', 'Walter Färber');
+define('FEUER_COOKIE_UPDATE_MANIFEST_URL', FEUER_COOKIE_HOME_URL . 'update.json');
 define('FEUER_COOKIE_UPDATE_CACHE_KEY', 'feuer_cookie_update_manifest');
 
 require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-diagnostics.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-seo-audit.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-attribution.php';
 require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-plugin.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-live-traffic.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-visitor-explorer.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-seo-tools.php';
+require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-gsc.php';
 require_once FEUER_COOKIE_PATH . 'includes/class-feuer-cookie-updater.php';
+// 2.0.0: Zusatzmodule.
+foreach (array('options', 'rollup', 'period', 'stats-dashboard', 'report-mail', 'indexing', 'maintenance', 'cache-compat', 'whats-new', 'consent-proof', 'cookie-scanner', 'admin-ui', 'sister-plugins', 'einsatzberichte') as $feuer_cookie_module) {
+	require_once FEUER_COOKIE_PATH . 'includes/modules/class-feuer-cookie-' . $feuer_cookie_module . '.php';
+}
+unset($feuer_cookie_module);
 
 register_activation_hook(FEUER_COOKIE_FILE, array('Feuer_Cookie_Plugin', 'activate'));
 register_deactivation_hook(FEUER_COOKIE_FILE, array('Feuer_Cookie_Plugin', 'deactivate'));
+register_deactivation_hook(FEUER_COOKIE_FILE, array('Feuer_Cookie_GSC', 'deactivate'));
 
 Feuer_Cookie_Plugin::instance();
+Feuer_Cookie_Live_Traffic::instance();
+add_action('admin_enqueue_scripts', array(new Feuer_Cookie_Visitor_Explorer(), 'enqueue_admin_assets'));
+new Feuer_Cookie_SEO_Tools();
+Feuer_Cookie_GSC::instance();
 new Feuer_Cookie_Updater(FEUER_COOKIE_FILE, FEUER_COOKIE_UPDATE_MANIFEST_URL);
+Feuer_Cookie_Rollup::instance();
+Feuer_Cookie_Stats_Dashboard::instance();
+Feuer_Cookie_Report_Mail::instance();
+Feuer_Cookie_Indexing::instance();
+Feuer_Cookie_Maintenance::instance();
+Feuer_Cookie_Cache_Compat::instance();
+Feuer_Cookie_Whats_New::instance();
+Feuer_Cookie_Consent_Proof::instance();
+Feuer_Cookie_Cookie_Scanner::instance();
+Feuer_Cookie_Admin_Ui::instance();
+Feuer_Cookie_Sister_Plugins::instance();
+register_deactivation_hook(FEUER_COOKIE_FILE, 'feuer_cookie_v2_deactivate');
+
+if (! function_exists('feuer_cookie_v2_deactivate')) {
+	/**
+	 * 2.0.0: Geplante Aufgaben der Zusatzmodule entfernen.
+	 *
+	 * @return void
+	 */
+	function feuer_cookie_v2_deactivate() {
+		foreach (array('feuer_cookie_rollup_daily', 'feuer_cookie_report_tick', 'feuer_cookie_integrity_check', 'feuer_cookie_indexnow_send') as $hook) {
+			wp_clear_scheduled_hook($hook);
+		}
+	}
+}
 
 if (! function_exists('feuer_cookie_header_macro')) {
 	/**
-	 * Gibt das Feuer-Cookie-Header-Makro fuer Theme-Dateien aus.
+	 * Gibt das Feuer-Cookie-Header-Makro für Theme-Dateien aus.
 	 *
 	 * @return void
 	 */
@@ -53,7 +95,7 @@ if (! function_exists('feuer_cookie_header_macro')) {
 
 if (! function_exists('feuer_cookie_footer_macro')) {
 	/**
-	 * Gibt das Feuer-Cookie-Footer-Makro fuer Theme-Dateien aus.
+	 * Gibt das Feuer-Cookie-Footer-Makro für Theme-Dateien aus.
 	 *
 	 * @return void
 	 */
@@ -64,7 +106,7 @@ if (! function_exists('feuer_cookie_footer_macro')) {
 
 if (! function_exists('feuer_cookie_has_category_consent')) {
 	/**
-	 * Prueft die Einwilligung fuer eine Consent-Kategorie.
+	 * Prüft die Einwilligung für eine Consent-Kategorie.
 	 *
 	 * @param string $category Kategorie-Slug.
 	 * @return bool
@@ -76,7 +118,7 @@ if (! function_exists('feuer_cookie_has_category_consent')) {
 
 if (! function_exists('feuer_cookie_has_vendor_consent')) {
 	/**
-	 * Prueft die Einwilligung fuer einen konkreten Empfaenger.
+	 * Prüft die Einwilligung für einen konkreten Empfänger.
 	 *
 	 * @param string $vendor Vendor-Slug.
 	 * @return bool

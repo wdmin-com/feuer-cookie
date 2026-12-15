@@ -1,5 +1,7 @@
 <?php
-
+/**
+ * Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com
+ */
 if (defined('ABSPATH')) {
 	return;
 }
@@ -48,7 +50,7 @@ $version = feuer_cookie_detect_version($root_path);
 $feature_cards = array(
 	array(
 		'title' => 'Granulare Cookie-Einwilligung',
-		'text'  => 'Besucher koennen Dienste nach Zweck und Anbieter freigeben, ablehnen oder spaeter erneut anpassen.',
+		'text'  => 'Besucher können Dienste nach Zweck und Anbieter freigeben, ablehnen oder später erneut anpassen.',
 	),
 	array(
 		'title' => 'Lokales Blocking externer Inhalte',
@@ -56,28 +58,28 @@ $feature_cards = array(
 	),
 	array(
 		'title' => 'Besucherstatistik im eigenen System',
-		'text'  => 'Nach ausdruecklicher Freigabe: Seitenaufrufe, Tagesverlauf, beliebte Seiten, Herkunftsdomains sowie grobe Geraete- und Browsergruppen. Statistikdaten bleiben lokal und enthalten keine IP-Adressen.',
+		'text'  => 'Nach ausdrücklicher Freigabe: Seitenaufrufe, Tagesverlauf, beliebte Seiten, Herkunftsdomains sowie grobe Geräte- und Browsergruppen. Statistikdaten bleiben lokal und enthalten keine IP-Adressen.',
 	),
 	array(
 		'title' => 'IP-Schutz und Sperrliste',
-		'text'  => 'Auffaellige IP-Adressen, Wildcards oder CIDR-Bereiche koennen im WordPress-Backend blockiert werden.',
+		'text'  => 'Auffällige IP-Adressen, Wildcards oder CIDR-Bereiche können im WordPress-Backend blockiert werden.',
 	),
 	array(
-		'title' => 'Diagnose fuer externe Dienste',
-		'text'  => 'Theme, Plugins und Inhalte koennen auf datenschutzrelevante externe Einbindungen geprueft werden.',
+		'title' => 'Diagnose für externe Dienste',
+		'text'  => 'Theme, Plugins und Inhalte können auf datenschutzrelevante externe Einbindungen geprüft werden.',
 	),
 	array(
 		'title' => 'Eigener Update-Kanal',
-		'text'  => 'Release-Pakete und Update-Manifest werden direkt ueber wdmin.com bereitgestellt.',
+		'text'  => 'Release-Pakete und Update-Manifest werden direkt über wdmin.com bereitgestellt.',
 	),
 );
 
 $requirements = array(
 	'DSGVO-orientierte Einwilligung vor nicht notwendigen Diensten',
 	'TTDSG-konforme Trennung zwischen technisch erforderlichen und optionalen Verarbeitungen',
-	'Nachweisbare Consent-Revisionen bei Aenderungen an Texten, Diensten oder Kategorien',
-	'Datensparsame lokale Besucherstatistik ohne zwangslaeufige externe Tracking-CDNs',
-	'Widerruf und Anpassung der Auswahl ueber ein dauerhaft erreichbares Cookie-Panel',
+	'Nachweisbare Consent-Revisionen bei Änderungen an Texten, Diensten oder Kategorien',
+	'Datensparsame lokale Besucherstatistik ohne zwangsläufige externe Tracking-CDNs',
+	'Widerruf und Anpassung der Auswahl über ein dauerhaft erreichbares Cookie-Panel',
 	'Transparente Benennung von Zwecken, Kategorien, Anbietern und Datenschutzlinks',
 );
 
@@ -87,7 +89,7 @@ header('Content-Type: text/html; charset=utf-8');
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Feuer-Cookie | Consent, Statistik und Datenschutz fuer WordPress</title>
+	<title>Feuer-Cookie | Consent, Statistik und Datenschutz für WordPress</title>
 	<style>
 		:root {
 			--ink: #172033;
@@ -279,14 +281,14 @@ header('Content-Type: text/html; charset=utf-8');
 		<section class="feuer-cookie-hero">
 			<div>
 				<p class="feuer-cookie-eyebrow">WordPress Consent Management</p>
-				<h1>Feuer-Cookie fuer transparente Einwilligung, lokale Statistik und kontrollierte externe Dienste.</h1>
-				<p class="feuer-cookie-lead">Feuer-Cookie ist ein WordPress-Plugin fuer deutschsprachige Websites, die Einwilligungen, externe Inhalte und datensparsame Besucherstatistik transparent im eigenen System verwalten wollen.</p>
+				<h1>Feuer-Cookie für transparente Einwilligung, lokale Statistik und kontrollierte externe Dienste.</h1>
+				<p class="feuer-cookie-lead">Feuer-Cookie ist ein WordPress-Plugin für deutschsprachige Websites, die Einwilligungen, externe Inhalte und datensparsame Besucherstatistik transparent im eigenen System verwalten wollen.</p>
 			</div>
 			<div class="feuer-cookie-meta">
 				<p><strong>Aktuelle Version:</strong><br><?php echo htmlspecialchars($version, ENT_QUOTES, 'UTF-8'); ?></p>
-				<p><strong>Entwickler:</strong><br>Walter Faerber</p>
+				<p><strong>Entwickler:</strong><br>Walter Färber</p>
 				<p><strong>Website:</strong><br><a href="https://wdmin.com">wdmin.com</a></p>
-				<p><strong>Plugin-Seite:</strong><br><a href="https://wdmin.com/plugins/feuer-cookie/">wdmin.com/plugins/feuer-cookie/</a></p>
+				<p><strong>Plugin-Seite:</strong><br><a href="https://wdmin.com/projekt/plugins/feuer-cookie/">wdmin.com/projekt/plugins/feuer-cookie/</a></p>
 			</div>
 		</section>
 
@@ -300,14 +302,14 @@ header('Content-Type: text/html; charset=utf-8');
 		</section>
 
 		<section class="feuer-cookie-panel">
-			<h2>Vorteile fuer Betreiber</h2>
-			<p>Das Plugin verbindet Consent-Verwaltung, lokales Service-Blocking, Diagnose, Update-Auslieferung und einwilligungsbasierte Besucherstatistik in einem System. Statistik wird erst nach ausdruecklicher Freigabe erfasst; taegliche Kennzahlen und Rohdaten-Aufbewahrung lassen sich im WordPress-Backend nachvollziehen.</p>
-			<p>Feuer-Cookie eignet sich besonders fuer Organisationen, Vereine, kommunale Projekte und Unternehmen, die keine unnoetigen externen Tracking-Abhaengigkeiten einsetzen wollen und trotzdem klare technische Transparenz benoetigen.</p>
+			<h2>Vorteile für Betreiber</h2>
+			<p>Das Plugin verbindet Consent-Verwaltung, lokales Service-Blocking, Diagnose, Update-Auslieferung und einwilligungsbasierte Besucherstatistik in einem System. Statistik wird erst nach ausdrücklicher Freigabe erfasst; tägliche Kennzahlen und Rohdaten-Aufbewahrung lassen sich im WordPress-Backend nachvollziehen.</p>
+			<p>Feuer-Cookie eignet sich besonders für Organisationen, Vereine, kommunale Projekte und Unternehmen, die keine unnötigen externen Tracking-Abhängigkeiten einsetzen wollen und trotzdem klare technische Transparenz benötigen.</p>
 		</section>
 
 		<section class="feuer-cookie-panel">
 			<h2>Datenschutz und Anforderungen in Deutschland</h2>
-			<p>Feuer-Cookie ist auf den Betrieb deutscher Websites ausgerichtet. Die technische Umsetzung orientiert sich an den Anforderungen der DSGVO, des TTDSG und den gaengigen Erwartungen an transparente Einwilligungsprozesse fuer nicht notwendige Dienste.</p>
+			<p>Feuer-Cookie ist auf den Betrieb deutscher Websites ausgerichtet. Die technische Umsetzung orientiert sich an den Anforderungen der DSGVO, des TTDSG und den gängigen Erwartungen an transparente Einwilligungsprozesse für nicht notwendige Dienste.</p>
 			<ul class="feuer-cookie-list">
 				<?php foreach ($requirements as $requirement) : ?>
 					<li><?php echo htmlspecialchars($requirement, ENT_QUOTES, 'UTF-8'); ?></li>
@@ -317,10 +319,10 @@ header('Content-Type: text/html; charset=utf-8');
 
 		<section class="feuer-cookie-panel">
 			<h2>Autor und Betrieb</h2>
-			<p>Feuer-Cookie wird von Walter Faerber entwickelt und ueber <a href="https://wdmin.com">wdmin.com</a> bereitgestellt. Die Software ist proprietaer; Installation und Nutzung sind nur mit ausdruecklicher persoenlicher Genehmigung erlaubt. Die Veroeffentlichung auf GitHub oder der Download eines ZIP-Archivs erteilen keine Nutzungserlaubnis. <a href="LICENSE.md">Vollstaendige Lizenzbedingungen</a>.</p>
+			<p>Feuer-Cookie wird von Walter Färber entwickelt und über <a href="https://wdmin.com">wdmin.com</a> bereitgestellt. Die Software ist proprietär; Installation und Nutzung sind nur mit ausdrücklicher persönlicher Genehmigung erlaubt. Die Veröffentlichung auf GitHub oder der Download eines ZIP-Archivs erteilen keine Nutzungserlaubnis. <a href="LICENSE.md">Vollständige Lizenzbedingungen</a>.</p>
 			<div class="feuer-cookie-footer">
-				<p><strong>Autor:</strong> <a href="https://wdmin.com">Walter Faerber / wdmin.com</a></p>
-				<p><strong>Mindestanforderungen:</strong> WordPress 6.9, PHP 8.0</p>
+				<p><strong>Autor:</strong> <a href="https://wdmin.com">Walter Färber / wdmin.com</a></p>
+				<p><strong>Mindestanforderungen:</strong> WordPress 7.1.5, PHP 8.3</p>
 			</div>
 		</section>
 	</main>

@@ -1,0 +1,424 @@
+/*
+ * Feuer-Cookie 2.0.1 – schlichter Banner (Leiste am unteren Rand).
+ * Entwickler: Walter Färber · wdmin.com
+ * Bewusst ohne Symbol, Verlauf, Unschärfe und abgerundete Karte: weiße Leiste,
+ * kurzer Text, zwei gleichwertige Knöpfe, „Einstellungen“ als Textlink.
+ */
+
+.feuer-cookie-backdrop.feuer-cookie-backdrop--simple-bar {
+	background: rgba(0, 0, 0, 0.35);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+.feuer-cookie-banner.fc-sbar {
+	--fc-sbar-accent: #b71c1c;
+	--fc-sbar-accent-hover: #8e1515;
+	--fc-sbar-text: #1f1f1f;
+	--fc-sbar-muted: #4a4a4a;
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	top: auto;
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	transform: none;
+	z-index: 99998;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface {
+	background: #fff;
+	border: 0;
+	border-top: 1px solid #dcdcdc;
+	border-radius: 0;
+	box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.12);
+	color: var(--fc-sbar-text);
+	font-size: 14px;
+	line-height: 1.5;
+	max-height: 85vh;
+	overflow-y: auto;
+	outline: none;
+	padding: 0;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface:focus,
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface:focus-visible {
+	outline: none;
+	box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.12);
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__inner {
+	align-items: center;
+	box-sizing: border-box;
+	display: flex;
+	gap: 32px;
+	margin: 0 auto;
+	max-height: none;
+	max-width: 1280px;
+	overflow: visible;
+	padding: 20px 24px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__text {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__title {
+	border: 0;
+	clip: rect(0 0 0 0);
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	padding: 0;
+	position: absolute;
+	white-space: nowrap;
+	width: 1px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__text p {
+	color: var(--fc-sbar-muted);
+	font-size: 14px;
+	line-height: 1.55;
+	margin: 0;
+	max-width: 760px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__text a {
+	color: var(--fc-sbar-text);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__demo {
+	margin-top: 6px;
+	font-weight: 600;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__side {
+	display: flex;
+	flex: 0 0 300px;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__foot {
+	text-align: center;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__actions {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__link {
+	background: none;
+	border: 0;
+	box-shadow: none;
+	color: var(--fc-sbar-text);
+	cursor: pointer;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	margin: 0;
+	min-height: 0;
+	padding: 4px 2px;
+	text-decoration: underline;
+	text-transform: none;
+	text-underline-offset: 3px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__button {
+	-webkit-appearance: none;
+	appearance: none;
+	background: var(--fc-sbar-accent);
+	border: 1px solid var(--fc-sbar-accent);
+	border-radius: 4px;
+	box-shadow: none;
+	box-sizing: border-box;
+	color: #fff;
+	cursor: pointer;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: 0;
+	line-height: 1.2;
+	margin: 0;
+	min-height: 44px;
+	padding: 11px 16px;
+	text-align: center;
+	text-transform: none;
+	width: 100%;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__button:hover {
+	background: var(--fc-sbar-accent-hover);
+	border-color: var(--fc-sbar-accent-hover);
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__button:focus-visible,
+.feuer-cookie-banner.fc-sbar .fc-sbar__link:focus-visible,
+.feuer-cookie-banner.fc-sbar .fc-sbar__text a:focus-visible {
+	outline: 2px solid #1f1f1f;
+	outline-offset: 2px;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__button[disabled] {
+	cursor: wait;
+	opacity: 0.7;
+}
+
+/* Fallback-Ansicht ohne schwebenden Dialog. */
+.feuer-cookie-banner.fc-sbar .feuer-cookie-banner__settings:not([hidden]) {
+	flex: 1 1 100%;
+}
+
+.feuer-cookie-banner.fc-sbar .fc-sbar__error:not([hidden]) {
+	color: #b71c1c;
+	font-weight: 600;
+	margin: 0;
+}
+
+@media (max-width: 782px) {
+	/* Ältere Regel in frontend.css setzt 8px Abstand mit !important. */
+	.feuer-cookie-banner.fc-sbar {
+		bottom: 0 !important;
+		left: 0 !important;
+		right: 0 !important;
+		top: auto !important;
+		width: 100% !important;
+	}
+
+	.feuer-cookie-banner.fc-sbar .fc-sbar__inner {
+		align-items: stretch;
+		flex-direction: column;
+		gap: 14px;
+		padding: 20px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+	}
+
+	.feuer-cookie-banner.fc-sbar .fc-sbar__side {
+		flex: 0 0 auto;
+	}
+}
+
+/*
+ * 2.0.3 – Einstellungsdialog im selben schlichten Stil wie die Leiste:
+ * keine Kopfzeile in Großbuchstaben, kleine Rundung, flacher Schatten,
+ * gleiche Knöpfe wie in der Leiste (rot, 4 px Rundung, 44 px hoch).
+ */
+.feuer-cookie-reopen .feuer-cookie-reopen__panel.feuer-cookie-ui-v2:not([hidden]) {
+	border: 1px solid #dcdcdc !important;
+	border-radius: 6px !important;
+	box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18) !important;
+	color: #1f1f1f !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__eyebrow {
+	display: none !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__header {
+	border-bottom-color: #e6e6e6;
+	padding: 20px 24px 16px;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__title {
+	color: #1f1f1f !important;
+	font-size: 18px !important;
+	font-weight: 600 !important;
+	letter-spacing: 0;
+	margin: 0 0 4px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__description {
+	color: #4a4a4a !important;
+	font-size: 14px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__close {
+	background: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	color: #4a4a4a !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__close:hover {
+	background: #f2f2f2 !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer {
+	border-top-color: #e6e6e6;
+	display: grid !important;
+	gap: 10px !important;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	padding: 16px 24px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__actions-row {
+	display: contents !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer > .feuer-cookie-ui-v2__error,
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer > .feuer-cookie-ui-v2__delete {
+	grid-column: 1 / -1;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer > .feuer-cookie-ui-v2__error { order: 0; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save { order: 1; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action[data-feuer-cookie-decision="necessary"] { order: 2; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action[data-feuer-cookie-decision="accept_all"] { order: 3; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer > .feuer-cookie-ui-v2__delete { order: 4; justify-self: center; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action {
+	border-radius: 4px !important;
+	font-size: 14px !important;
+	font-weight: 600 !important;
+	min-height: 44px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--outline {
+	background: #b71c1c !important;
+	border: 1px solid #b71c1c !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--outline:hover {
+	background: #8e1515 !important;
+	border-color: #8e1515 !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save {
+	background: #fff !important;
+	border: 1px solid #8c8c8c !important;
+	color: #1f1f1f !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save:hover {
+	background: #f2f2f2 !important;
+	border-color: #1f1f1f !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__delete {
+	color: #4a4a4a !important;
+	font-size: 13px !important;
+}
+@media (max-width: 640px) {
+	.feuer-cookie-reopen .feuer-cookie-reopen__panel.feuer-cookie-ui-v2:not([hidden]) {
+		border-radius: 6px !important;
+	}
+	.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__header {
+		padding: 16px 17px 14px;
+	}
+	.feuer-cookie-reopen .feuer-cookie-ui-v2__footer {
+		grid-template-columns: 1fr 1fr;
+		padding: 12px 16px max(12px, env(safe-area-inset-bottom)) !important;
+	}
+	.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save {
+		grid-column: 1 / -1;
+		order: 5;
+	}
+	.feuer-cookie-reopen .feuer-cookie-ui-v2__footer > .feuer-cookie-ui-v2__delete {
+		order: 6;
+	}
+}
+
+/*
+ * 2.0.4 – Banner als schwebende Karte mit Abstand zu den Rändern,
+ * sauberer Pfeil bei „Dienste anzeigen“ und Anzeige-Modus „angedockt“.
+ */
+.feuer-cookie-banner.fc-sbar {
+	--fc-sbar-gap: 16px;
+	bottom: calc(var(--fc-sbar-gap) + env(safe-area-inset-bottom, 0px));
+	left: var(--fc-sbar-gap);
+	margin: 0 auto;
+	max-width: 1200px;
+	right: var(--fc-sbar-gap);
+	width: auto;
+}
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface {
+	border: 1px solid #dcdcdc;
+	border-radius: 8px;
+	box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+	max-height: calc(100vh - 2 * var(--fc-sbar-gap));
+	max-height: calc(100dvh - 2 * var(--fc-sbar-gap) - env(safe-area-inset-bottom, 0px));
+}
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface:focus,
+.feuer-cookie-banner.fc-sbar .fc-sbar__surface:focus-visible {
+	box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+}
+.feuer-cookie-banner.fc-sbar .fc-sbar__inner {
+	padding: 20px 24px;
+}
+
+/* Angedockt: kein abgedunkelter Hintergrund, die Seite bleibt bedienbar. */
+html.feuer-cookie-docked body {
+	padding-bottom: var(--feuer-cookie-docked-height, 0px);
+}
+
+/* Pfeil bei „Dienste anzeigen“: gezeichnet statt Schriftzeichen, dreht beim Öffnen. */
+.feuer-cookie-consent__group-toggle::after,
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-toggle::after {
+	border-bottom: 2px solid currentColor;
+	border-right: 2px solid currentColor;
+	box-sizing: border-box;
+	content: '' !important;
+	display: inline-block;
+	flex: 0 0 auto;
+	font-size: 0 !important;
+	height: 7px;
+	line-height: 0 !important;
+	margin: -3px 0 0 8px !important;
+	transform: rotate(45deg);
+	transition: transform 0.15s ease, margin 0.15s ease;
+	vertical-align: middle;
+	width: 7px;
+}
+.feuer-cookie-consent__group-toggle[aria-expanded='true']::after,
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-toggle[aria-expanded='true']::after {
+	margin-top: 3px !important;
+	transform: rotate(-135deg);
+}
+@media (prefers-reduced-motion: reduce) {
+	.feuer-cookie-consent__group-toggle::after { transition: none; }
+}
+
+/* Desktop: Knöpfe nebeneinander, Banner bleibt flach. */
+@media (min-width: 783px) {
+	.feuer-cookie-banner.fc-sbar .fc-sbar__side {
+		align-items: center;
+		flex: 0 0 auto;
+		flex-direction: row;
+		gap: 16px;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__actions {
+		flex-direction: row;
+		gap: 10px;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__button {
+		min-width: 168px;
+		width: auto;
+	}
+}
+
+@media (max-width: 782px) {
+	.feuer-cookie-banner.fc-sbar {
+		--fc-sbar-gap: 10px;
+		bottom: calc(var(--fc-sbar-gap) + env(safe-area-inset-bottom, 0px)) !important;
+		left: var(--fc-sbar-gap) !important;
+		right: var(--fc-sbar-gap) !important;
+		width: auto !important;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__inner {
+		gap: 12px;
+		padding: 16px 16px 14px;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__text p {
+		font-size: 14px;
+		line-height: 1.5;
+	}
+	/* Knöpfe nebeneinander, „Einstellungen“ darunter: Banner wird kürzer. */
+	.feuer-cookie-banner.fc-sbar .fc-sbar__side {
+		flex-direction: column-reverse;
+		gap: 4px;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__actions {
+		display: grid;
+		gap: 8px;
+		grid-template-columns: 1fr 1fr;
+	}
+	.feuer-cookie-banner.fc-sbar .fc-sbar__button {
+		padding: 11px 8px;
+	}
+}
+@media (max-width: 340px) {
+	.feuer-cookie-banner.fc-sbar .fc-sbar__actions {
+		grid-template-columns: 1fr;
+	}
+}

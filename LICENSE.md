@@ -1,6 +1,6 @@
 # Feuer-Cookie Proprietary License
 
-Copyright (c) 2026 Walter Faerber.
+Copyright (c) 2026 Walter Färber.
 
 All rights reserved.
 
@@ -12,7 +12,7 @@ Publication of the source code, including publication on GitHub or any other pub
 
 ## 2. Permission Required
 
-The plugin may be used only by persons, organizations, or websites that have received explicit personal permission from the developer, Walter Faerber.
+The plugin may be used only by persons, organizations, or websites that have received explicit personal permission from the developer, Walter Färber.
 
 Permission must be granted directly by the developer. Access to the repository, a downloaded ZIP file, a fork, a clone, or a copy of the source code is not permission to use the plugin.
 
@@ -51,5 +51,5 @@ The developer is not liable for damages, data loss, downtime, security incidents
 
 Permission requests and license questions must be addressed directly to the developer:
 
-Walter Faerber
+Walter Färber
 https://wdmin.com/
