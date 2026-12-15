@@ -1,3 +1,4 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
 :root {
 	--cf-bg: #f4f1ec;
 	--cf-surface: #ffffff;
@@ -1886,5 +1887,488 @@ body.feuer-cookie-shell {
 		transform: none;
 		width: calc(100vw - 24px);
 		padding: 18px;
+	}
+}
+
+
+/* v1.27.19: deliberately minimal, accessible first-visit consent dialog. */
+.feuer-cookie-banner--simple {
+  width: min(600px, calc(100vw - 32px));
+  max-width: calc(100vw - 24px);
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__surface {
+  background: #211b20;
+  border: 1px solid #49343d;
+  border-radius: 10px;
+  color: #f7f2f3;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .48);
+  overflow: hidden;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__body {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  padding: clamp(18px, 3.2vw, 28px) !important;
+  max-height: min(92dvh, 740px);
+  overflow: auto;
+}
+.feuer-cookie-banner--simple [hidden] { display: none !important; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__intro {
+  display: block;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__mark {
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: #36242b;
+  color: #ff9eac;
+  border: 1px solid #61414d;
+  border-radius: 8px;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__mark svg { width: 22px; height: 22px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__eyebrow {
+  display: block !important;
+  color: #fa9ca9 !important;
+  background: none !important;
+  border: none !important;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .11em;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__title {
+  display: block !important;
+  margin: 4px 0 0;
+  font-size: clamp(18px, 3vw, 23px);
+  line-height: 1.2;
+  letter-spacing: -.02em;
+  color: #fff !important;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__summary {
+  display: block;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #d4cbd0 !important;
+  margin: 0 0 20px;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__actions {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 10px !important;
+  width: 100%;
+  margin: 0 !important;
+  position: static !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  white-space: normal !important;
+}
+.feuer-cookie-banner--simple .feuer-cookie-button {
+  min-height: 46px;
+  padding: 11px 12px;
+  font-size: 14px;
+  line-height: 1.3;
+  border-radius: 6px;
+  font-weight: 650;
+}
+.feuer-cookie-banner--simple .feuer-cookie-button--secondary { background: #30272d; color: #fff; border: 1px solid #69545d; }
+.feuer-cookie-banner--simple .feuer-cookie-button--primary { background: #ce2944; color: #fff; border: 1px solid #ce2944; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 13px;
+  border-top: 1px solid #44343c;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-link,
+.feuer-cookie-banner--simple .feuer-cookie-banner__back {
+  border: 0;
+  background: none;
+  color: #ff9eac;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 13px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__links { display: flex; gap: 14px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__links a { color: #ccc1c7 !important; font-size: 12px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+}
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-title { margin: 8px 0; font-size: 21px; color: #fff; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-help { font-size: 13px; color: #d4cbd0; margin: 0 0 14px; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__group {
+  background: #2b2026;
+  border: 1px solid #49343d;
+  border-radius: 6px;
+}
+.feuer-cookie-banner--simple :is(button, a, input):focus-visible {
+  outline: 2px solid #ff9eac;
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .feuer-cookie-banner--simple {
+    left: 12px !important;
+    right: 12px !important;
+    bottom: max(12px, env(safe-area-inset-bottom)) !important;
+    top: auto !important;
+    transform: none !important;
+    width: calc(100vw - 24px) !important;
+  }
+  .feuer-cookie-banner--simple .feuer-cookie-banner__body { padding: 18px !important; }
+  .feuer-cookie-banner--simple .feuer-cookie-banner__actions { grid-template-columns: 1fr !important; }
+  .feuer-cookie-banner--simple .feuer-cookie-banner__foot { align-items: flex-start; }
+}
+
+.feuer-cookie-backdrop { background: rgba(8, 6, 8, var(--feuer-cookie-overlay-opacity, .40)); }
+.feuer-cookie-banner--simple .feuer-cookie-banner__error { color: #ffb3c0; font-size: 13px; line-height: 1.5; margin: 12px 0 0; }
+
+/* Granular preferences: readable contrast against the simplified dark dialog. */
+.feuer-cookie-banner--simple .feuer-cookie-consent__toggle,
+.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy strong,
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor-title { color: #fff; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy span,
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor-meta,
+.feuer-cookie-banner--simple .feuer-cookie-consent__intro,
+.feuer-cookie-banner--simple .feuer-cookie-consent__group-details { color: #d3c7cd; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor { background: #352931; border-color: #59454e; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__badge { color: #fbced5; background: #53323e; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__badge.is-required { color: #e8f9ee; background: #315a44; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__group-toggle { color: #ffd4dc; }
+.feuer-cookie-banner--simple .feuer-cookie-consent__group-details { border-color: #59454e; }
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-details { border-bottom: 1px solid #49343d; margin-bottom: 14px; padding: 0 0 12px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-details summary { cursor: pointer; font-size: 13px; color: #f6abb7; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-text { padding-top: 10px; font-size: 13px; line-height: 1.55; color: #d3c7cd; }
+
+/* 1.27.20: a smaller, readable first-visit choice without third-party settings clutter. */
+.feuer-cookie-banner--simple { width: min(520px, calc(100vw - 28px)); }
+.feuer-cookie-banner--simple .feuer-cookie-banner__surface { border-radius: 6px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__body { padding: clamp(18px, 2.8vw, 24px) !important; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__header { margin-bottom: 10px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__mark { width: 38px; height: 38px; flex-basis: 38px; border-radius: 6px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__summary { font-size: 14px; line-height: 1.55; margin: 0 0 16px; }
+.feuer-cookie-banner--simple .feuer-cookie-banner__foot { margin-top: 12px; padding-top: 11px; }
+@media (max-width: 640px) {
+  .feuer-cookie-banner--simple .feuer-cookie-banner__body { max-height: min(88dvh, 700px); }
+  .feuer-cookie-banner--simple .feuer-cookie-banner__links { flex-wrap: wrap; }
+}
+
+/* 1.27.21: Consent and reopen controls stay inert until uncached status resolves. */
+.feuer-cookie-banner[hidden],
+.feuer-cookie-backdrop[hidden],
+.feuer-cookie-reopen[hidden] { display: none !important; }
+
+
+/* 1.27.22: mobile-safe white consent UI, scroll-lock hardening and cookie reopen button refresh. */
+html.feuer-cookie-lock-scroll,
+body.feuer-cookie-lock-scroll {
+	overflow: hidden !important;
+	overscroll-behavior: none;
+}
+
+body.feuer-cookie-lock-scroll .feuer-cookie-banner__body,
+body.feuer-cookie-lock-scroll .feuer-cookie-reopen__panel,
+body.feuer-cookie-lock-scroll .feuer-cookie-consent__group-details {
+	touch-action: pan-y;
+}
+
+.feuer-cookie-backdrop {
+	touch-action: none;
+	overscroll-behavior: none;
+}
+
+.feuer-cookie-banner--simple,
+.feuer-cookie-banner--simple .feuer-cookie-banner__surface,
+.feuer-cookie-reopen__panel:not([hidden]) {
+	max-width: calc(100vw - 20px);
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__surface {
+	background: #ffffff !important;
+	border: 1px solid #d9e1e8 !important;
+	border-top: 0 !important;
+	border-radius: 18px !important;
+	box-shadow: 0 18px 54px rgba(10, 24, 40, 0.22) !important;
+	color: #1e2933 !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__body {
+	background: #ffffff !important;
+	max-height: min(calc(100dvh - 20px), 720px);
+	overflow: auto;
+	overscroll-behavior-y: contain;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-gutter: stable;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__mark {
+	background: #fff5e9 !important;
+	border: 1px solid #f3d5b4 !important;
+	color: #b96a1d !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__eyebrow {
+	color: #87552b !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__title,
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-title,
+.feuer-cookie-reopen__title {
+	color: #15202b !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__summary,
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-help,
+.feuer-cookie-reopen__description,
+.feuer-cookie-reopen__panel > p,
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-text,
+.feuer-cookie-banner--simple .feuer-cookie-consent__intro,
+.feuer-cookie-banner--simple .feuer-cookie-consent__group-details,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__intro,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__group-details {
+	color: #52606d !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__foot {
+	border-top: 1px solid #e8edf2 !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__settings-link,
+.feuer-cookie-banner--simple .feuer-cookie-banner__back,
+.feuer-cookie-banner--simple .feuer-cookie-banner__links a,
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-details summary,
+.feuer-cookie-banner--simple .feuer-cookie-consent__group-toggle,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__group-toggle {
+	color: #8a4d12 !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-banner__links a,
+.feuer-cookie-banner--simple .feuer-cookie-banner__policy-details summary {
+	text-decoration-color: rgba(138, 77, 18, 0.28) !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-button--secondary,
+.feuer-cookie-reopen__panel .feuer-cookie-button--secondary {
+	background: #ffffff !important;
+	border: 1px solid #cad5df !important;
+	color: #21303d !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-button--primary,
+.feuer-cookie-reopen__panel .feuer-cookie-button--primary {
+	background: #d3382d !important;
+	border: 1px solid #d3382d !important;
+	color: #ffffff !important;
+	box-shadow: 0 6px 16px rgba(211, 56, 45, 0.18) !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__group,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__group {
+	background: #ffffff !important;
+	border: 1px solid #dfe7ee !important;
+	border-radius: 14px !important;
+	padding: 12px !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy strong,
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor-title,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__toggle-copy strong,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__vendor-title {
+	color: #15202b !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy span,
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor-meta,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__toggle-copy span,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__vendor-meta {
+	color: #5f6d79 !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__badge,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__badge {
+	background: #f2f5f8 !important;
+	border: 1px solid #d9e1e8 !important;
+	color: #51606d !important;
+	font-size: 0.73rem !important;
+	padding: 5px 9px !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__badge.is-required,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__badge.is-required {
+	background: #e8f5ec !important;
+	border-color: #bfdcc7 !important;
+	color: #255b36 !important;
+}
+
+.feuer-cookie-banner--simple .feuer-cookie-consent__vendor,
+.feuer-cookie-reopen__panel .feuer-cookie-consent__vendor {
+	background: #f8fafc !important;
+	border: 1px solid #e1e8ef !important;
+	border-radius: 12px !important;
+}
+
+.feuer-cookie-reopen {
+	--feuer-cookie-panel-start: #f1c48d;
+	--feuer-cookie-panel-end: #e2a65f;
+	--feuer-cookie-panel-border: rgba(177, 117, 48, 0.5);
+	--feuer-cookie-panel-ring: rgba(243, 198, 138, 0.55);
+	--feuer-cookie-panel-glow: rgba(189, 125, 52, 0.18);
+}
+
+.feuer-cookie-reopen__button,
+.feuer-cookie-reopen__button--cookie {
+	background: linear-gradient(180deg, #f9d59e, #e8b46e) !important;
+	border: 1px solid rgba(170, 112, 41, 0.56) !important;
+	box-shadow: 0 10px 24px rgba(60, 38, 12, 0.18), 0 0 0 3px rgba(255, 255, 255, 0.92) !important;
+	color: #7a4a14 !important;
+}
+
+.feuer-cookie-reopen__button--cookie::before {
+	background:
+		radial-gradient(circle at 28% 34%, rgba(128, 74, 16, 0.22) 0 10%, transparent 11%),
+		radial-gradient(circle at 66% 28%, rgba(128, 74, 16, 0.2) 0 8%, transparent 9%),
+		radial-gradient(circle at 64% 66%, rgba(128, 74, 16, 0.18) 0 9%, transparent 10%),
+		radial-gradient(circle at 34% 68%, rgba(128, 74, 16, 0.16) 0 8%, transparent 9%);
+}
+
+.feuer-cookie-reopen__panel:not([hidden]) {
+	background: #ffffff !important;
+	border: 1px solid #d9e1e8 !important;
+	border-top: 0 !important;
+	border-radius: 18px !important;
+	box-shadow: 0 18px 54px rgba(10, 24, 40, 0.22) !important;
+	color: #1f2933 !important;
+	overflow: auto;
+	overscroll-behavior-y: contain;
+	-webkit-overflow-scrolling: touch;
+}
+
+.feuer-cookie-reopen__close {
+	background: #ffffff !important;
+	border: 1px solid #d2dbe4 !important;
+	color: #33424f !important;
+}
+
+@media (max-width: 640px) {
+	.feuer-cookie-banner--simple {
+		left: 10px !important;
+		right: 10px !important;
+		top: max(10px, env(safe-area-inset-top)) !important;
+		bottom: auto !important;
+		transform: none !important;
+		width: auto !important;
+		max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom))) !important;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__surface {
+		max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom)));
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__body {
+		padding: 14px !important;
+		max-height: calc(100dvh - max(28px, env(safe-area-inset-top)) - max(28px, env(safe-area-inset-bottom)));
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__header {
+		align-items: flex-start;
+		gap: 12px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__summary {
+		font-size: 13px;
+		line-height: 1.55;
+		margin-bottom: 16px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__actions {
+		grid-template-columns: 1fr !important;
+		gap: 8px !important;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__foot {
+		align-items: flex-start;
+		gap: 10px;
+		margin-top: 14px;
+		padding-top: 12px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-banner__links {
+		gap: 6px 12px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent {
+		gap: 12px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__group-head,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__group-head {
+		gap: 8px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__toggle,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__toggle {
+		gap: 8px;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy strong,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__toggle-copy strong {
+		font-size: 0.98rem;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__toggle-copy span,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__toggle-copy span {
+		font-size: 0.9rem;
+		line-height: 1.45;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__group-actions,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__group-actions {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: center;
+		gap: 8px 10px;
+		width: 100%;
+	}
+
+	.feuer-cookie-banner--simple .feuer-cookie-consent__group-toggle,
+	.feuer-cookie-reopen__panel .feuer-cookie-consent__group-toggle {
+		grid-column: 1 / -1;
+		min-height: 42px;
+		width: 100%;
+	}
+
+	.feuer-cookie-reopen__panel:not([hidden]) {
+		left: 10px !important;
+		right: 10px !important;
+		bottom: max(10px, env(safe-area-inset-bottom)) !important;
+		top: auto !important;
+		transform: none !important;
+		width: auto !important;
+		max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom)));
+		padding: 14px !important;
+	}
+
+	.feuer-cookie-reopen__button,
+	.feuer-cookie-reopen__button--cookie {
+		height: 54px;
+		width: 54px;
 	}
 }

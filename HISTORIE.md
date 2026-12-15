@@ -2,12 +2,12 @@
 
 ## Version 1.27.18 - 19.11.2026
 
-Proprietaere Lizenz fuer Feuer-Cookie dokumentiert.
+Proprietäre Lizenz für Feuer-Cookie dokumentiert.
 
 ### Enthalten
 
 - Lizenzstatus im WordPress-Pluginheader ausgewiesen
-- Proprietary License mit persoenlicher Genehmigungspflicht als LICENSE.md aufgenommen
+- Proprietary License mit persönlicher Genehmigungspflicht als LICENSE.md aufgenommen
 - README verlinkt Lizenzbedingungen und stellt klar, dass GitHub-Publikation keine Nutzungserlaubnis erteilt
 
 
@@ -17,34 +17,34 @@ Plugin-Indexseite an den aktuellen Funktionsumfang und die datensparsame Statist
 
 ### Enthalten
 
-- Statistikbeschreibung nennt die ausdrueckliche Freigabe als Voraussetzung
+- Statistikbeschreibung nennt die ausdrückliche Freigabe als Voraussetzung
 - Unzutreffende Aussage zu IP-Rankings in der Besucherstatistik entfernt
-- Lokale Tageskennzahlen und Aufbewahrung der Statistikdaten ergaenzt
+- Lokale Tageskennzahlen und Aufbewahrung der Statistikdaten ergänzt
 - Rechtliche Werbeformulierung auf transparente Einwilligung angepasst
 
 
 ## Version 1.27.16 - 18.11.2026
 
-Fehlende Tagesstatistik-Tabelle und Aktualisierung der Kennzahlen ergaenzt.
+Fehlende Tagesstatistik-Tabelle und Aktualisierung der Kennzahlen ergänzt.
 
 ### Enthalten
 
-- Datenbankschema fuer Tagesstatistiken wird bei Aktivierung und Upgrade angelegt
-- Erfolgreiche Ereignis- und Seitenaufruf-Eintraege aktualisieren Tageszaehler
-- Einwilligungen, Ablehnungen, blockierte Anfragen und eindeutige Besucher fliessen in Kennzahlen ein
+- Datenbankschema für Tagesstatistiken wird bei Aktivierung und Upgrade angelegt
+- Erfolgreiche Ereignis- und Seitenaufruf-Eintraege aktualisieren Tageszähler
+- Einwilligungen, Ablehnungen, blockierte Anfragen und eindeutige Besucher fließen in Kennzahlen ein
 - Tagesaggregate werden entsprechend der Statistik-Aufbewahrungsfrist bereinigt
 
 
 ## Version 1.27.15 - 18.11.2026
 
-Aufbewahrung und Datenminimierung in Consent- und Statistikprotokollen vervollstaendigt.
+Aufbewahrung und Datenminimierung in Consent- und Statistikprotokollen vervollständigt.
 
 ### Enthalten
 
 - Consent-Audit-Aufbewahrung umfasst auch IP-Sperrereignisse
 - Statistik-Aufbewahrung umfasst Seitenaufrufe und Engagement-Ereignisse
 - Query-Parameter werden aus URLs in Consent- und Sicherheitsereignissen entfernt
-- Einstellungsbeschriftung und Datenschutzhinweise praezisiert
+- Einstellungsbeschriftung und Datenschutzhinweise präzisiert
 
 
 
@@ -54,16 +54,16 @@ IP- und Standort-Erkennung gegen nicht vertrauenswürdige Request-Header abgesic
 
 ### Enthalten
 
-- Client-IP standardmaessig ausschliesslich aus REMOTE_ADDR
+- Client-IP standardmäßig ausschließlich aus REMOTE_ADDR
 - X-Forwarded-For nur bei explizit freigegebenen Proxy-IP-Adressen
-- Geo-Daten ausschliesslich aus serverseitig gesetzten GEOIP-Variablen
-- Dokumentation fuer Reverse-Proxy-Konfiguration und Datenverarbeitung aktualisiert
+- Geo-Daten ausschließlich aus serverseitig gesetzten GEOIP-Variablen
+- Dokumentation für Reverse-Proxy-Konfiguration und Datenverarbeitung aktualisiert
 
 
 
 ## Version 1.27.13 - 18.11.2026
 
-Cookie-Sicherheit und Consent-Persistenz fuer HTTP-/HTTPS-Installationen korrigiert.
+Cookie-Sicherheit und Consent-Persistenz für HTTP-/HTTPS-Installationen korrigiert.
 
 ### Enthalten
 
@@ -74,13 +74,13 @@ Cookie-Sicherheit und Consent-Persistenz fuer HTTP-/HTTPS-Installationen korrigi
 
 ## Version 1.27.12 - 18.11.2026
 
-Fehlende Admin-Post-Handler fuer SEO-Audit und Ereignisexport angeschlossen.
+Fehlende Admin-Post-Handler für SEO-Audit und Ereignisexport angeschlossen.
 
 ### Enthalten
 
-- SEO-Audit-Formular erreicht den geschuetzten Ausfuehrungshandler
-- CSV- und JSON-Export der Ereignisliste erreicht den geschuetzten Exporthandler
-- Vollstaendigen Admin-Audit um Handler-Routen-Abgleich erweitert
+- SEO-Audit-Formular erreicht den geschützten Ausführungshandler
+- CSV- und JSON-Export der Ereignisliste erreicht den geschützten Exporthandler
+- Vollständigen Admin-Audit um Handler-Routen-Abgleich erweitert
 
 
 
@@ -248,9 +248,9 @@ Mobile Consent-Fix.
 
 ### Enthalten
 
-- Consent-Schaltflaechen werden auch nach verzögerter JavaScript-Auslieferung durch Cache- und Optimierungsplugins initialisiert
+- Consent-Schaltflächen werden auch nach verzögerter JavaScript-Auslieferung durch Cache- und Optimierungsplugins initialisiert
 - Mobile Berührungen auf iOS und Android werden explizit verarbeitet; nach einem Tap wird keine zweite Entscheidung per synthetischem Klick gesendet
-- Mobile Schaltflaechen verwenden `touch-action: manipulation` für zuverlässige Reaktion ohne Doppel-Tap-Verzögerung
+- Mobile Schaltflächen verwenden `touch-action: manipulation` für zuverlässige Reaktion ohne Doppel-Tap-Verzögerung
 - Der Zugriff auf blockiertes `localStorage` unterbricht die Consent-Initialisierung nicht mehr
 - Plugin-Version auf `1.25.1` erhöht
 
@@ -260,27 +260,27 @@ Consent-Design-, GTM- und Besucheranalyse-Release.
 
 ### Enthalten
 
-- GTM Consent Mode v2 mit standardmaessig verweigertem optionalem Google-Speicher und Aktualisierung nach einer ausdruecklichen Auswahl
+- GTM Consent Mode v2 mit standardmäßig verweigertem optionalem Google-Speicher und Aktualisierung nach einer ausdrücklichen Auswahl
 - Eigene Consent-Cookies werden mit `SameSite=Lax`, `Secure` und `HttpOnly` gesetzt
 - Neue Banner-Varianten: seitliche Dialoge und kompakter zentrierter Dialog
-- Erweiterte Cookie-Schaltflaeche mit zusaetzlichen Formen, Farbe und frei waehlbarer Bildschirmposition
-- Besuchsstatistik fuer Woche, Monat, Quartal und Halbjahr
-- Farbige Laenderuebersicht sowie Auswertungen nach Staedten, Geraeten, Browsern, Betriebssystemen und Bildschirmgroessen
+- Erweiterte Cookie-Schaltfläche mit zusätzlichen Formen, Farbe und frei wählbarer Bildschirmposition
+- Besuchsstatistik für Woche, Monat, Quartal und Halbjahr
+- Farbige Länderübersicht sowie Auswertungen nach Städten, Geräten, Browsern, Betriebssystemen und Bildschirmgrößen
 - Seiten-, aktive Aufenthalts- und Gesamtzeit-Auswertung nach Statistikfreigabe
-- Neue Akquisitionsauswertung fuer Suchmaschinen und externe Verweisquellen; direkte und interne Aufrufe werden ausgeschlossen
-- Plugin-Version auf `1.25.0` erhoeht
+- Neue Akquisitionsauswertung für Suchmaschinen und externe Verweisquellen; direkte und interne Aufrufe werden ausgeschlossen
+- Plugin-Version auf `1.25.0` erhöht
 
 ## Version 1.24.2 - 03.07.2026
 
-Kompatibilitaetsfix fuer Update-Pruefungen aus alten Plugin-Versionen.
+Kompatibilitätsfix für Update-Prüfungen aus alten Plugin-Versionen.
 
 ### Enthalten
 
-- `download_url` im Release-Manifest zeigt wieder auf die oeffentliche Plugin-Beschreibung, damit alte Updater einen gueltigen Update-Eintrag erzeugen koennen
-- Direkte ZIP-Paket-URLs bleiben weiter unveroeffentlicht
+- `download_url` im Release-Manifest zeigt wieder auf die öffentliche Plugin-Beschreibung, damit alte Updater einen gültigen Update-Eintrag erzeugen können
+- Direkte ZIP-Paket-URLs bleiben weiter unveröffentlicht
 - Neuer Updater trennt Beschreibung (`download_url`) und echtes Paketfeld (`package_url`)
-- Auto-Updates werden deaktiviert, solange kein echtes Paketfeld veroeffentlicht wird
-- Plugin-Version auf `1.24.2` erhoeht
+- Auto-Updates werden deaktiviert, solange kein echtes Paketfeld veröffentlicht wird
+- Plugin-Version auf `1.24.2` erhöht
 
 ## Version 1.24.1 - 02.07.2026
 
@@ -288,94 +288,94 @@ Admin-Design- und Download-Schutz-Update.
 
 ### Enthalten
 
-- Admin-Bereiche visuell staerker getrennt: Panels, Funktionskarten, Tabellen und Formulare erhalten klarere Abstaende
-- Einheitlichere Tabellen- und Formularzellen fuer bessere Lesbarkeit in Besucher-, Status-, Diagnose-, SEO- und Einstellungsbereichen
-- Ploetzliche UI-Wechsel reduziert durch sanfte Hover-, Fokus- und Panel-Animationen
-- Oeffentliche `index.php` zeigt keine direkten Update- oder Download-Endpunkte mehr
-- Plugin-Updater veroeffentlicht keine direkte Paket-URL mehr in der WordPress-Plugin-Info
-- Release-Build schreibt eine `.htaccess`-Sperre fuer ZIP-Dateien in den Release-Bereich
-- Plugin-Version auf `1.24.1` erhoeht
+- Admin-Bereiche visuell stärker getrennt: Panels, Funktionskarten, Tabellen und Formulare erhalten klarere Abstände
+- Einheitlichere Tabellen- und Formularzellen für bessere Lesbarkeit in Besucher-, Status-, Diagnose-, SEO- und Einstellungsbereichen
+- Plötzliche UI-Wechsel reduziert durch sanfte Hover-, Fokus- und Panel-Animationen
+- Öffentliche `index.php` zeigt keine direkten Update- oder Download-Endpunkte mehr
+- Plugin-Updater veröffentlicht keine direkte Paket-URL mehr in der WordPress-Plugin-Info
+- Release-Build schreibt eine `.htaccess`-Sperre für ZIP-Dateien in den Release-Bereich
+- Plugin-Version auf `1.24.1` erhöht
 
 ## Version 1.24.0 - 30.06.2026
 
-SEO-Audit-Update fuer lokale Inhaltsoptimierung.
+SEO-Audit-Update für lokale Inhaltsoptimierung.
 
 ### Enthalten
 
-- Neuer Menuepunkt `Feuer-Cookie -> SEO-Audit`
-- Lokaler On-Page-Audit fuer veroeffentlichte Seiten und Beitraege
-- Pruefung von SEO-Titel, Meta-Beschreibung, Canonical, Noindex-Signalen, Texttiefe und internen Links
-- Traffic-Priorisierung ueber Feuer-Cookie-Seitenaufrufe der letzten 30 Tage
-- Unterstuetzung gaengiger SEO-Metafelder von Yoast, Rank Math und AIOSEO
-- Plugin-Version auf `1.24.0` erhoeht
+- Neuer Menüpunkt `Feuer-Cookie -> SEO-Audit`
+- Lokaler On-Page-Audit für veröffentlichte Seiten und Beiträge
+- Prüfung von SEO-Titel, Meta-Beschreibung, Canonical, Noindex-Signalen, Texttiefe und internen Links
+- Traffic-Priorisierung über Feuer-Cookie-Seitenaufrufe der letzten 30 Tage
+- Unterstützung gängiger SEO-Metafelder von Yoast, Rank Math und AIOSEO
+- Plugin-Version auf `1.24.0` erhöht
 
 ## Version 1.23.2 - 29.06.2026
 
-Layout-Korrektur fuer Besucherfilter und Status-Tabellen.
+Layout-Korrektur für Besucherfilter und Status-Tabellen.
 
 ### Enthalten
 
 - Filter im Besucherbereich nutzen jetzt eine eigene kompakte Grid-Struktur statt der allgemeinen Zweispalten-Ansicht
-- Filterfelder fuer Pfad, Geraet und Browser ueberlagern sich nicht mehr
+- Filterfelder für Pfad, Gerät und Browser überlagern sich nicht mehr
 - Tabellen mit Ereignissen erhalten einen horizontalen Scroll-Container
-- User-Agent-Spalten werden einzeilig gekuerzt und per Tooltip vollstaendig lesbar gehalten
+- User-Agent-Spalten werden einzeilig gekürzt und per Tooltip vollständig lesbar gehalten
 - Realtime-Tabelle im Status-Bereich nutzt eine kompaktere Ereignis-Tabelle und mehr Breite
 
 ## Version 1.23.1 - 29.06.2026
 
-WordPress-Dashboard-Widget fuer schnelle Besucher- und Consent-Kontrolle.
+WordPress-Dashboard-Widget für schnelle Besucher- und Consent-Kontrolle.
 
 ### Enthalten
 
 - Neues Dashboard-Widget auf der WordPress-Startseite im Backend
-- Auffaellige Kopfzeile mit Feuer-Cookie-Status, Icons und Besucherzahl des aktuellen Tages
-- Widget-Tabs fuer `Heute`, `7 Tage`, `Cookie` und `Status`
-- Tageswerte fuer Seitenaufrufe, Besucher, Cookie-Auswahlen und Top-Seiten
-- 7-Tage-Werte fuer Aufrufe, Besucher und Engagement-Ereignisse
-- Cookie-Auswertung fuer optionale Freigaben, nur erforderliche Dienste und Freigabequote
+- Auffällige Kopfzeile mit Feuer-Cookie-Status, Icons und Besucherzahl des aktuellen Tages
+- Widget-Tabs für `Heute`, `7 Tage`, `Cookie` und `Status`
+- Tageswerte für Seitenaufrufe, Besucher, Cookie-Auswahlen und Top-Seiten
+- 7-Tage-Werte für Aufrufe, Besucher und Engagement-Ereignisse
+- Cookie-Auswertung für optionale Freigaben, nur erforderliche Dienste und Freigabequote
 - Status-Tab mit Tabellenstatus, Realtime-Sitzungen, Admin-Bypass und Demo-Modus
-- Schnelllinks aus dem Widget zu Uebersicht, Besucherbereich und Status-Seite
+- Schnelllinks aus dem Widget zu Übersicht, Besucherbereich und Status-Seite
 
 ## Version 1.23.0 - 29.06.2026
 
-Diagnose-, Export- und Besucheranalyse-Update fuer den produktiven Betrieb.
+Diagnose-, Export- und Besucheranalyse-Update für den produktiven Betrieb.
 
 ### Enthalten
 
-- Neuer Status-Bereich mit Health Check fuer Statistik-Tabellen, letzte Ereignisse, AJAX-Endpunkt, Admin-Bypass und Demo-Modus
-- Realtime-Kennzahlen fuer aktive Sitzungen der letzten 5 und 15 Minuten sowie letzte Consent- und Page-View-Ereignisse
-- Diagnosehinweise, warum Besucherstatistiken leer bleiben koennen
+- Neuer Status-Bereich mit Health Check für Statistik-Tabellen, letzte Ereignisse, AJAX-Endpunkt, Admin-Bypass und Demo-Modus
+- Realtime-Kennzahlen für aktive Sitzungen der letzten 5 und 15 Minuten sowie letzte Consent- und Page-View-Ereignisse
+- Diagnosehinweise, warum Besucherstatistiken leer bleiben können
 - Frontend Request Scan der Startseite auf externe `src`, `href` und `action`-Requests
-- Besucherbereich mit Filtern nach Zeitraum, Consent-Typ, IP, Pfad, Geraet, Browser und Robots
+- Besucherbereich mit Filtern nach Zeitraum, Consent-Typ, IP, Pfad, Gerät, Browser und Robots
 - CSV- und JSON-Export der gefilterten Besucherereignisse
-- Separate Listen fuer Besucher mit optionaler Freigabe und Besucher mit nur erforderlichen Diensten
-- Consent Audit Trail fuer aktuelle Cookie-Entscheidungen
-- Preview-Link fuer Administratoren, um den Consent-Flow trotz Admin-Bypass wie ein Besucher zu testen
-- Getrennte Aufbewahrungsfristen fuer Rohereignisse, Consent Audit und aggregierte Tagesstatistik
-- Basis-Seitenaufrufe werden direkt nach gespeicherter Cookie-Auswahl geschrieben und nach dem Redirect nicht doppelt gezaehlt
+- Separate Listen für Besucher mit optionaler Freigabe und Besucher mit nur erforderlichen Diensten
+- Consent Audit Trail für aktuelle Cookie-Entscheidungen
+- Preview-Link für Administratoren, um den Consent-Flow trotz Admin-Bypass wie ein Besucher zu testen
+- Getrennte Aufbewahrungsfristen für Rohereignisse, Consent Audit und aggregierte Tagesstatistik
+- Basis-Seitenaufrufe werden direkt nach gespeicherter Cookie-Auswahl geschrieben und nach dem Redirect nicht doppelt gezählt
 - `Auswahl speichern` ohne optionale Dienste wird als `Nur erforderlich` klassifiziert
 
 ## Version 1.22.2 - 22.06.2026
 
-Ueberarbeitung der oeffentlichen Plugin-Praesentationsseite.
+Überarbeitung der öffentlichen Plugin-Praesentationsseite.
 
 ### Enthalten
 
 - Technische Projektumfang-Angaben wie Codezeilen, Dateitypen, Zeichen und Bytes von der `index.php` entfernt
-- Professionelle Beschreibung von Zweck, Funktionen, Vorteilen und Einsatzbereichen des Plugins ergaenzt
-- Datenschutzbezug fuer Deutschland mit DSGVO-, TTDSG- und Consent-Anforderungen beschrieben
+- Professionelle Beschreibung von Zweck, Funktionen, Vorteilen und Einsatzbereichen des Plugins ergänzt
+- Datenschutzbezug für Deutschland mit DSGVO-, TTDSG- und Consent-Anforderungen beschrieben
 - Autor, Entwickler-Website `wdmin.com`, Plugin-Seite, Update-Endpunkt und Mindestanforderungen klar ausgewiesen
 
 ## Version 1.22.1 - 22.06.2026
 
-Korrektur fuer leere Besucherstatistiken und neue Consent-Client-Auswertung.
+Korrektur für leere Besucherstatistiken und neue Consent-Client-Auswertung.
 
 ### Enthalten
 
 - Basis-Seitenaufrufe werden nach jeder gespeicherten Cookie-Auswahl protokolliert, auch bei Auswahl nur erforderlicher Dienste
-- Erweiterte Aufenthaltszeit-Messung bleibt weiterhin an die ausdrueckliche Statistik-Freigabe gebunden
-- Geraete- und Browser-Rankings nutzen vorhandene User-Agent-Daten als Fallback, wenn neue Statistikspalten noch leer sind
-- Neue Dashboard-Auswertung fuer Geraete und Browser, die eine Cookie-Auswahl bestaetigt haben
+- Erweiterte Aufenthaltszeit-Messung bleibt weiterhin an die ausdrückliche Statistik-Freigabe gebunden
+- Geräte- und Browser-Rankings nutzen vorhandene User-Agent-Daten als Fallback, wenn neue Statistikspalten noch leer sind
+- Neue Dashboard-Auswertung für Geräte und Browser, die eine Cookie-Auswahl bestätigt haben
 - Stadt- und Land-Auswertung bleibt auf CDN-, Proxy- oder Server-Geo-Header angewiesen und zeigt sonst bewusst unbekannte Werte
 
 ## Version 1.22.0 - 19.05.2026
@@ -384,90 +384,90 @@ Erweiterte Besucherstatistik mit Tagesansicht und Client-Auswertung.
 
 ### Enthalten
 
-- Tagesdiagramm fuer die letzten 30 Tage mit Auswahl eines konkreten Tages
-- Top-Seiten fuer den ausgewaehlten Tag und bestehende Seitenrankings im Dashboard
-- Speicherung und Auswertung von Stadt, Land, Geraetetyp, Browser und Betriebssystem fuer neue Ereignisse
-- Rankings fuer Regionen, Geraete, Browser, Betriebssysteme und haeufig besuchte IP-Adressen
+- Tagesdiagramm für die letzten 30 Tage mit Auswahl eines konkreten Tages
+- Top-Seiten für den ausgewählten Tag und bestehende Seitenrankings im Dashboard
+- Speicherung und Auswertung von Stadt, Land, Gerätetyp, Browser und Betriebssystem für neue Ereignisse
+- Rankings für Regionen, Geräte, Browser, Betriebssysteme und häufig besuchte IP-Adressen
 - Aufenthaltszeit pro Seite wird im Dashboard als summierte aktive Gesamtzeit dargestellt
-- Automatisches Schema-Upgrade ergaenzt, damit neue Statistikfelder bei Plugin-Updates angelegt werden
+- Automatisches Schema-Upgrade ergänzt, damit neue Statistikfelder bei Plugin-Updates angelegt werden
 
 ## Version 1.21.1 - 14.05.2026
 
-Robot-Bypass fuer saubere Indexierung trotz IP-Sperrliste.
+Robot-Bypass für saubere Indexierung trotz IP-Sperrliste.
 
 ### Enthalten
 
-- Bekannte Suchmaschinen und Robots umgehen nun auch die Frontend-Gate-Pruefung vor der IP-Sperrliste
-- Consent-Banner, Cookie-Button und externe Content-Blocker bleiben fuer Robots weiterhin deaktiviert
-- Indexierung bleibt damit auch dann moeglich, wenn normale Besucher ueber IP-Regeln eingeschraenkt werden
+- Bekannte Suchmaschinen und Robots umgehen nun auch die Frontend-Gate-Prüfung vor der IP-Sperrliste
+- Consent-Banner, Cookie-Button und externe Content-Blocker bleiben für Robots weiterhin deaktiviert
+- Indexierung bleibt damit auch dann möglich, wenn normale Besucher über IP-Regeln eingeschränkt werden
 
 ## Version 1.21.0 - 24.04.2026
 
-Release- und Analyse-Update fuer GitHub, wdmin.com und den wiedereroeffnenden Cookie-Button.
+Release- und Analyse-Update für GitHub, wdmin.com und den wiedereröffnenden Cookie-Button.
 
 ### Enthalten
 
-- Plugin-Metadaten auf Walter Färber und `wdmin.com/plugins/feuer-cookie/` umgestellt
-- Eigenständigen Update-Mechanismus über `release/latest/update.json` und WordPress-Updater integriert
-- Neues Build-Skript fuer Release-Pakete, Projektmetriken, Checksummen und Latest-Kanal ergaenzt
+- Plugin-Metadaten auf Walter Färber und `wdmin.com` umgestellt
+- Eigenständigen Update-Mechanismus über ein Manifest auf dem Entwickler-Server und WordPress-Updater integriert
+- Neues Build-Skript für Release-Pakete, Projektmetriken, Checksummen und Latest-Kanal ergänzt
 - Frontend-Analytics um durchschnittliche aktive Aufenthaltszeit pro Seite erweitert
-- Neue Dashboard-Charts fuer IP-Rankings und aktive Aufenthaltszeit ergaenzt
-- Floating Cookie-Button jetzt mit waehlbaren Formen, Farben und Icons
+- Neue Dashboard-Charts für IP-Rankings und aktive Aufenthaltszeit ergänzt
+- Floating Cookie-Button jetzt mit wählbaren Formen, Farben und Icons
 - Projektseite `index.php` mit Projektbeschreibung und Live-Metriken ergänzt
 
 ## Version 1.20 - 05.04.2026
 
-Fix fuer den Einstellungen-Button in blockierten Datenschutz-Bereichen.
+Fix für den Einstellungen-Button in blockierten Datenschutz-Bereichen.
 
 ### Enthalten
 
-- Klick auf `Einstellungen` in Karten- und Service-Overlays oeffnet das Cookie-Panel jetzt wieder korrekt
+- Klick auf `Einstellungen` in Karten- und Service-Overlays öffnet das Cookie-Panel jetzt wieder korrekt
 - Reopen-Panel wird nicht mehr durch denselben Ausloese-Klick sofort wieder geschlossen
 
 ## Version 1.19 - 05.04.2026
 
-Layout-Anpassung fuer geblockte Karten- und Inhaltsbereiche.
+Layout-Anpassung für geblockte Karten- und Inhaltsbereiche.
 
 ### Enthalten
 
 - Hinweistext, Meta-Informationen und Freigabe-Buttons liegen jetzt direkt innerhalb der abgedunkelten Datenschutz-Flaeche
-- Blockierte Karten wirken damit wie ein zusammenhaengendes Overlay statt wie ein Textblock unterhalb der Sperrzone
-- Kontrast der Buttons und Texte innerhalb des Overlays fuer bessere Lesbarkeit angepasst
+- Blockierte Karten wirken damit wie ein zusammenhängendes Overlay statt wie ein Textblock unterhalb der Sperrzone
+- Kontrast der Buttons und Texte innerhalb des Overlays für bessere Lesbarkeit angepasst
 
 ## Version 1.18 - 05.04.2026
 
-Korrektur fuer Karten-Gating, Admin-Tests und die Sichtbarkeit blockierter Bereiche.
+Korrektur für Karten-Gating, Admin-Tests und die Sichtbarkeit blockierter Bereiche.
 
 ### Enthalten
 
 - Service-Gates geben eingebettete Karten nun korrekt frei, wenn `admin_bypass` aktiv ist oder das Blocking abgeschaltet wurde
-- `ff_cookie_has_consent('leaflet_osm')` verhaelt sich damit fuer Rendering-Zwecke konsistent zum restlichen Frontend-Blocking
-- Datenschutz-Placeholder fuer blockierte Bereiche deutlich dunkler ueberblendet, damit die Sperrung visuell klarer erkennbar ist
+- `ff_cookie_has_consent('leaflet_osm')` verhält sich damit für Rendering-Zwecke konsistent zum restlichen Frontend-Blocking
+- Datenschutz-Placeholder für blockierte Bereiche deutlich dunkler überblendet, damit die Sperrung visuell klarer erkennbar ist
 
 ## Version 1.17 - 05.04.2026
 
-Update fuer geblockte Inhaltsbereiche und die dauerhafte Wiedereroeffnung der Consent-Einstellungen.
+Update für geblockte Inhaltsbereiche und die dauerhafte Wiedereröffnung der Consent-Einstellungen.
 
 ### Enthalten
 
 - Blockierte Karten, Iframes und Service-Zonen werden jetzt als unscharfe Datenschutz-Flaeche mit Hinweistext dargestellt
-- Placeholder behalten besser ihre Hoehe, indem aus Embed- und Shortcode-Angaben sinnvolle Min-Height-Werte uebernommen werden
-- Cookie-Symbol fuer die spaetere Aenderung der Auswahl wird jetzt dauerhaft auf freigegebenen Seiten angezeigt
+- Placeholder behalten besser ihre Höhe, indem aus Embed- und Shortcode-Angaben sinnvolle Min-Height-Werte übernommen werden
+- Cookie-Symbol für die spätere Änderung der Auswahl wird jetzt dauerhaft auf freigegebenen Seiten angezeigt
 - Frontend-Hinweis in der Admin-Konfiguration angepasst, damit das Cookie-Symbol nicht versehentlich abgeschaltet werden kann
-- Sichtbarkeit und Position des Cookie-Symbols fuer kleine Displays weiter verbessert
+- Sichtbarkeit und Position des Cookie-Symbols für kleine Displays weiter verbessert
 
 ## Version 1.16 - 05.04.2026
 
-Analyse- und Stabilitaets-Update fuer Banner-UX, Diagnostics und Plugin-Metadaten.
+Analyse- und Stabilitaets-Update für Banner-UX, Diagnostics und Plugin-Metadaten.
 
 ### Enthalten
 
 - Plugin-Header und Beschreibung auf den aktuellen Funktionsumfang angepasst
 - Diagnostics so erweitert, dass Kommentar-URLs ignoriert und Snapshot-Ordner `versions/` beziehungsweise `release/` nicht mehr mitgescannt werden
 - Banner um konfigurierbare Hintergrund-Abdunkelung erweitert, Standardwert 40 Prozent
-- Neue Banner-Layouts fuer oben, unten, Mitte und kompakte Varianten ergaenzt
-- Schwebenden Text-Button fuer den Widerruf durch ein Cookie-Icon mit Panel ersetzt
-- Accessibility im Frontend verbessert, unter anderem durch `aria-expanded`, Dialog-Markup und Escape-Schliessen
+- Neue Banner-Layouts für oben, unten, Mitte und kompakte Varianten ergänzt
+- Schwebenden Text-Button für den Widerruf durch ein Cookie-Icon mit Panel ersetzt
+- Accessibility im Frontend verbessert, unter anderem durch `aria-expanded`, Dialog-Markup und Escape-Schließen
 
 ## Version 1.15 - 30.03.2026
 

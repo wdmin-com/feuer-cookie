@@ -1,6 +1,6 @@
 # Feuer-Cookie
 
-> **Lizenz:** proprietaere Software. Nutzung und Installation sind nur mit ausdruecklicher persoenlicher Genehmigung von Walter Faerber erlaubt. Repository-Zugriff oder Download erteilen keine Nutzungserlaubnis. Siehe [LICENSE.md](LICENSE.md).
+> **Lizenz:** proprietäre Software. Nutzung und Installation sind nur mit ausdrücklicher persönlicher Genehmigung von Walter Färber erlaubt. Repository-Zugriff oder Download erteilen keine Nutzungserlaubnis. Siehe [LICENSE.md](LICENSE.md).
 
 > **Hinweis für Version 1.27.5:** Lokale Reichweitenmessung ist optional und beginnt ausschließlich nach ausdrücklicher Freigabe von „Feuer-Cookie Statistik“. Ohne diese Freigabe werden keine Seitenaufrufe erfasst.
 
@@ -28,9 +28,9 @@ Bei der Auswahl `Nur erforderliche Dienste` bleibt die Website nutzbar; optional
 - Granulare Auswahl nach Kategorien und einzelnen Diensten
 - Service-Placeholder als unscharfe Datenschutz-Flaeche mit Freigabe eines einzelnen Dienstes
 - Hinweistext und Freigabe-Buttons direkt innerhalb der abgedunkelten Datenschutz-Flaeche
-- Cookie-Icon zum nachtraeglichen Widerruf oder zur Aenderung der Auswahl
+- Cookie-Icon zum nachträglichen Widerruf oder zur Änderung der Auswahl
 - Floating Cookie-Button mit mehreren Formen, Farben und Icons
-- `Einstellungen` in blockierten Bereichen oeffnet das Cookie-Panel zuverlaessig erneut
+- `Einstellungen` in blockierten Bereichen öffnet das Cookie-Panel zuverlässig erneut
 - Karten- und Service-Gates verhalten sich auch bei aktiviertem Admin-Bypass konsistent zum restlichen Frontend-Blocking
 - Automatischer Re-Consent bei Änderungen an Text, Revision, Kategorien oder Diensten
 - JSON-Export der Konfiguration und Journal der Consent-Versionen
@@ -39,10 +39,10 @@ Bei der Auswahl `Nur erforderliche Dienste` bleibt die Website nutzbar; optional
 - Eigene Statistikübersicht mit Seitenaufrufen, pseudonymen Sitzungen, Top-Seiten, Herkunftsdiensten sowie groben Geräte- und Browsergruppen
 - Vergleich der Seitenaufrufe und Sitzungen mit dem vorherigen gleich langen Zeitraum sowie CSV-Export aggregierter Berichte
 - Lokale Besuchsmessung nur nach ausdrücklicher Freigabe der Statistik-Kategorie; keine IP-Adressen oder vollständigen URLs in Statistikereignissen
-- Consent Audit Trail fuer nachvollziehbare Cookie-Entscheidungen
-- Preview-Link fuer Administratoren, um den Consent-Flow trotz Admin-Bypass wie ein Besucher zu testen
+- Consent Audit Trail für nachvollziehbare Cookie-Entscheidungen
+- Preview-Link für Administratoren, um den Consent-Flow trotz Admin-Bypass wie ein Besucher zu testen
 - Aufbewahrungsfrist für datensparsame Consent-Nachweise
-- Manifest-basierte Plugin-Updates über `wdmin.com/plugins/feuer-cookie/release/latest/update.json`, HTTPS und SHA-256-Prüfung
+- Manifest-basierte Plugin-Updates vom Entwickler-Server über HTTPS und SHA-256-Prüfung
 - Build-Skript für Release-Pakete, Checksummen und Projektmetriken
 - Weiterhin verfügbare isolierte Layoutvarianten:
   - `Feuerwand`
@@ -175,18 +175,18 @@ Gesucht werden externe URLs und typische Drittanbieter-Dienste. Die Ausgabe zeig
 
 ## SEO-Audit
 
-Unter `Feuer-Cookie -> SEO-Audit` kann ein lokaler On-Page-Check gestartet werden. Der Audit erfasst zuerst Projekt- und Seitensignale und priorisiert dann konkrete naechste Schritte.
+Unter `Feuer-Cookie -> SEO-Audit` kann ein lokaler On-Page-Check gestartet werden. Der Audit erfasst zuerst Projekt- und Seitensignale und priorisiert dann konkrete nächste Schritte.
 
-Geprueft werden:
+Geprüft werden:
 
-- SEO-Titel aus WordPress oder gaengigen SEO-Plugin-Metafeldern
+- SEO-Titel aus WordPress oder gängigen SEO-Plugin-Metafeldern
 - Meta-Beschreibung aus WordPress, Yoast, Rank Math oder AIOSEO
-- Canonical-Ziel und auffaellige Abweichungen
-- Noindex-Signale gaengiger SEO-Plugins
+- Canonical-Ziel und auffällige Abweichungen
+- Noindex-Signale gängiger SEO-Plugins
 - indexierbare Textmenge, interne Links und Bilder
 - lokale Seitenaufrufe der letzten 30 Tage aus Feuer-Cookie
 
-Der Audit ruft keine externen SEO-APIs auf. Seiten mit Traffic und schwachen Basis-Signalen werden bewusst hoeher priorisiert, weil Optimierungen dort schneller Wirkung zeigen.
+Der Audit ruft keine externen SEO-APIs auf. Seiten mit Traffic und schwachen Basis-Signalen werden bewusst höher priorisiert, weil Optimierungen dort schneller Wirkung zeigen.
 
 ## Makros und Hilfsfunktionen
 

@@ -1,5 +1,8 @@
 <?php
 /**
+ * Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com
+ */
+/**
  * Website diagnostics for external services, themes and plugins.
  *
  * @package Feuer_Cookie
@@ -139,7 +142,8 @@ class Feuer_Cookie_Diagnostics {
 		$records = array();
 		$posts   = get_posts(
 			array(
-				'post_type'              => array('page', 'post'),
+				// 2.0.6: Schwester-Plugins (z. B. Einsatzberichte) melden eigene Beitragstypen an.
+				'post_type'              => array_values(array_unique(array_filter(array_map('sanitize_key', (array) apply_filters('feuer_cookie_diagnostics_content_post_types', array('page', 'post')))))),
 				'post_status'            => 'publish',
 				'numberposts'            => 50,
 				'orderby'                => 'date',
@@ -193,6 +197,16 @@ class Feuer_Cookie_Diagnostics {
 
 			if ($this->should_skip_scan_file($file_path)) {
 				continue;
+			}
+
+			// Nur im Backend sichtbare Dateien laden nichts beim Besucher
+			// (z. B. PayPal-Spendenknöpfe auf Einstellungsseiten fremder Plugins).
+			// Geprüft wird nur der Pfad innerhalb des Plugins/Themes.
+			$relative_path = '/' . trim(strtolower(substr($file_path, strlen(wp_normalize_path($path)))), '/') . '/';
+			foreach (array('/admin/', '/languages/', '/tests/', '/docs/') as $backend_segment) {
+				if (false !== strpos($relative_path, $backend_segment)) {
+					continue 2;
+				}
 			}
 
 			$extension = strtolower((string) $file->getExtension());
@@ -347,8 +361,10 @@ class Feuer_Cookie_Diagnostics {
 				'regex'    => '#\bopen\s*\(\s*["\'](?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)["\']\s*,\s*["\']((?:https?:)?//[^"\']+)["\']#i',
 			),
 			array(
-				'evidence' => 'DOM src/href assignment',
-				'regex'    => '#\.(?:src|href)\s*=\s*["\']((?:https?:)?//[^"\']+)["\']#i',
+				// Nur .src lädt sofort eine Ressource. .href (z. B. location.href)
+				// ist eine Navigation auf Klick und kein Drittanbieter-Abruf.
+				'evidence' => 'DOM src assignment',
+				'regex'    => '#\.src\s*=\s*["\']((?:https?:)?//[^"\']+)["\']#i',
 			),
 			array(
 				'evidence' => 'Leaflet tileLayer',
@@ -385,10 +401,6 @@ class Feuer_Cookie_Diagnostics {
 			array(
 				'evidence' => 'HTML resource tag',
 				'regex'    => '#<(?:script|iframe|img|source|video|audio|embed|object|link)\b[^>]*?(?:src|href|poster|data)\s*=\s*["\']((?:https?:)?//[^"\']+)["\']#i',
-			),
-			array(
-				'evidence' => 'Form action',
-				'regex'    => '#<form\b[^>]*?\baction\s*=\s*["\']((?:https?:)?//[^"\']+)["\']#i',
 			),
 		);
 	}
@@ -726,23 +738,23 @@ class Feuer_Cookie_Diagnostics {
 	private function recommendation_for($service, $domain) {
 		switch ($service) {
 			case 'OpenStreetMap':
-				return 'Datenschutzhinweis, Attribution sowie Tile- und Referrer-Nutzung pruefen. Bei Bedarf eigene Tiles oder einen alternativen Anbieter vorsehen.';
+				return 'Datenschutzhinweis, Attribution sowie Tile- und Referrer-Nutzung prüfen. Bei Bedarf eigene Tiles oder einen alternativen Anbieter vorsehen.';
 			case 'Leaflet':
-				return 'Leaflet moeglichst lokal ausliefern oder eine CDN-Nutzung ausdruecklich in Consent und Datenschutzerklaerung dokumentieren.';
+				return 'Leaflet möglichst lokal ausliefern oder eine CDN-Nutzung ausdrücklich in Consent und Datenschutzerklärung dokumentieren.';
 			case 'Bootstrap/CDN':
 			case 'unpkg CDN':
-				return 'Pruefen, ob CDN-Dateien lokal ausgeliefert werden koennen. Falls nicht, den Dienst im Consent und in der Datenschutzerklaerung benennen.';
+				return 'Prüfen, ob CDN-Dateien lokal ausgeliefert werden können. Falls nicht, den Dienst im Consent und in der Datenschutzerklärung benennen.';
 			case 'Google Analytics/Tag Manager':
-				return 'Vor Einwilligung nicht laden. Auftragsverarbeitung, Datenuebermittlung und konkrete Zwecke dokumentieren.';
+				return 'Vor Einwilligung nicht laden. Auftragsverarbeitung, Datenübermittlung und konkrete Zwecke dokumentieren.';
 			case 'Google Fonts':
-				return 'Schriftarten moeglichst lokal hosten, um unnoetige Drittanfragen zu vermeiden.';
+				return 'Schriftarten möglichst lokal hosten, um unnötige Drittanfragen zu vermeiden.';
 			case 'YouTube':
 			case 'Vimeo':
-				return 'Eingebettete Medien erst nach Einwilligung oder ueber eine Zwei-Klick-Loesung freigeben.';
+				return 'Eingebettete Medien erst nach Einwilligung oder über eine Zwei-Klick-Lösung freigeben.';
 			case 'Font Awesome':
-				return 'Assets moeglichst lokal ausliefern oder die externe Anfrage transparent dokumentieren.';
+				return 'Assets möglichst lokal ausliefern oder die externe Anfrage transparent dokumentieren.';
 			default:
-				return 'Pruefen, ob personenbezogene Daten, IP-Adressen oder Geraetedaten an ' . $domain . ' uebertragen werden.';
+				return 'Prüfen, ob personenbezogene Daten, IP-Adressen oder Gerätedaten an ' . $domain . ' übertragen werden.';
 		}
 	}
 
