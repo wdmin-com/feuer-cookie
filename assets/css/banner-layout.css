@@ -1,0 +1,159 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
+/* Feuer-Cookie 1.27.30: first-visit banner position and responsive sizing.
+   Loaded after frontend.css so stale .simple width/position rules cannot win.
+   Only first-visit consent banner: does not affect floating cookie button/modal. */
+
+.feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--center-modal,
+.feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar {
+  box-sizing: border-box;
+  max-width: none !important;
+  min-width: 0 !important;
+  z-index: 99998;
+}
+
+/* A balanced central dialog, with enough room to read the text. */
+.feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--center-modal {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: min(640px, calc(100vw - 40px)) !important;
+  transform: translate(-50%, -50%) !important;
+}
+
+/* The bottom option is a wide, full-content banner rather than a 520px card. */
+.feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar {
+  position: fixed !important;
+  top: auto !important;
+  left: 16px !important;
+  right: 16px !important;
+  bottom: max(16px, env(safe-area-inset-bottom)) !important;
+  width: auto !important;
+  transform: none !important;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__surface {
+  box-sizing: border-box;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 0;
+  max-height: min(90dvh, 780px) !important;
+  border-radius: 14px !important;
+  background: #fff !important;
+  overflow: hidden !important;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__body {
+  box-sizing: border-box;
+  max-height: min(90dvh, 780px) !important;
+  min-height: 0 !important;
+  padding: clamp(18px, 2.5vw, 28px) !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__summary {
+  max-width: 58ch;
+  font-size: 14px !important;
+  line-height: 1.55 !important;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__actions {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  width: 100% !important;
+  position: static !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__actions .feuer-cookie-button {
+  width: 100% !important;
+  min-width: 0;
+  min-height: 46px;
+  white-space: normal;
+}
+
+.feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__foot {
+  margin-top: 12px !important;
+  padding-top: 12px !important;
+  border-top: 1px solid #e7edf2 !important;
+}
+
+/* A compact two-column first step on wide desktop screens. */
+@media (min-width: 900px) {
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__body {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px) !important;
+    align-items: center !important;
+    column-gap: clamp(20px, 3vw, 44px) !important;
+    row-gap: 12px !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__intro {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__actions {
+    grid-column: 2;
+    grid-row: 1;
+    grid-template-columns: 1fr 1fr !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__foot {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  /* Settings are a separate full-width view, not part of the two-column step. */
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__settings,
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__error {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A mobile-friendly bottom sheet and a genuinely centered mobile modal. */
+@media (max-width: 640px) {
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--center-modal {
+    top: 50% !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: auto !important;
+    width: auto !important;
+    transform: translateY(-50%) !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    transform: none !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__surface {
+    border-radius: 18px 18px 0 0 !important;
+    border-bottom: 0 !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__body {
+    padding-bottom: max(18px, env(safe-area-inset-bottom)) !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__surface,
+  .feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__body {
+    max-height: calc(100dvh - max(24px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom))) !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__surface,
+  .feuer-cookie-banner.feuer-cookie-banner--simple.feuer-cookie-banner--bottom-bar .feuer-cookie-banner__body {
+    max-height: calc(100dvh - env(safe-area-inset-top)) !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__actions {
+    grid-template-columns: 1fr !important;
+  }
+  .feuer-cookie-banner.feuer-cookie-banner--simple:is(.feuer-cookie-banner--center-modal, .feuer-cookie-banner--bottom-bar) .feuer-cookie-banner__foot {
+    align-items: flex-start;
+  }
+}

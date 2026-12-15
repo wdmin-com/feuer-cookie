@@ -1,3 +1,4 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
 .feuer-cookie-admin {
 	--feuer-cookie-admin-bg: #f6f7f7;
 	--feuer-cookie-panel-bg: #fff;
@@ -1198,3 +1199,22 @@
 @media (max-width: 520px) {
 	.feuer-cookie-period-grid { grid-template-columns: 1fr; }
 }
+
+/* Feuer-Cookie SEO & Search Console (1.27.25), scoped to its own admin page. */
+.feuer-cookie-seo .feuer-cookie-seo-section { background:#fff; border:1px solid #dcdcde; border-radius:8px; padding:20px; max-width:1150px; margin:20px 0; }
+.feuer-cookie-seo .feuer-cookie-seo-section > h2:first-child { margin-top:0; }
+.feuer-cookie-seo .feuer-cookie-seo-section table.widefat th { text-align:left; }
+.feuer-cookie-seo .feuer-cookie-seo-metrics { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0; }
+.feuer-cookie-seo .feuer-cookie-seo-metrics > div { border:1px solid #dcdcde;border-radius:7px;background:#f8f9fa;padding:14px;display:flex;gap:7px;flex-direction:column; }
+.feuer-cookie-seo .feuer-cookie-seo-metrics span { color:#50575e;font-size:13px; }
+.feuer-cookie-seo .feuer-cookie-seo-metrics strong { font-size:24px;color:#202930; }
+.feuer-cookie-seo .feuer-cookie-seo-section .notice.inline {margin:12px 0;}
+@media (max-width:782px) { .feuer-cookie-seo .feuer-cookie-seo-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .feuer-cookie-seo .feuer-cookie-seo-section {padding:14px;} .feuer-cookie-seo input.regular-text {max-width:100%;} }
+
+
+/* 1.27.27 — compact campaign-link creator in statistics. */
+.feuer-cookie-utm-builder__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 16px 0; }
+.feuer-cookie-utm-builder__fields label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.feuer-cookie-utm-builder__fields input, .feuer-cookie-utm-builder__fields select { max-width: 100%; min-height: 38px; }
+.feuer-cookie-utm-builder [data-feuer-utm-result] { margin-top: 6px; max-width: 100%; }
+.feuer-cookie-utm-builder [data-feuer-utm-status] { margin-left: 8px; font-size: 13px; }

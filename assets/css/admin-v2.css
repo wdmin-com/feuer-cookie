@@ -1,0 +1,174 @@
+/*
+ * Feuer-Cookie 2.0 – Admin-Oberfläche (Statistik, Berichte, Indexierung,
+ * Consent-Nachweis, Cookie-Scanner, Änderungen).
+ *
+ * Entwickler: Walter Färber · https://wdmin.com
+ */
+
+.fc2 {
+	--fc2-ink: #1d2327;
+	--fc2-muted: #646970;
+	--fc2-line: #e2e4e7;
+	--fc2-soft: #f6f7f7;
+	--fc2-accent: #c62828;
+	--fc2-blue: #2271b1;
+	--fc2-up: #00733a;
+	--fc2-down: #b32d2e;
+	color: var(--fc2-ink);
+	max-width: 1400px;
+}
+
+.fc2 *, .fc2 *::before, .fc2 *::after { box-sizing: border-box; }
+
+.fc2-panel {
+	background: #fff;
+	border: 1px solid var(--fc2-line);
+	border-radius: 12px;
+	padding: 18px 20px;
+	margin: 0 0 16px;
+	min-width: 0;
+}
+.fc2-panel h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.fc2-sub { margin: 0 0 12px; color: var(--fc2-muted); font-size: 13px; }
+.fc2-eyebrow { margin: 0 0 8px; color: var(--fc2-muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; }
+.fc2-empty { padding: 18px; border: 1px dashed var(--fc2-line); border-radius: 8px; color: var(--fc2-muted); text-align: center; font-size: 13px; }
+.fc2-unit { margin: 8px 0 0; color: var(--fc2-muted); font-size: 12px; text-align: right; }
+
+/* Werkzeugleiste */
+.fc2-toolbar {
+	display: grid;
+	gap: 12px;
+	background: #fff;
+	border: 1px solid var(--fc2-line);
+	border-radius: 12px;
+	padding: 14px 16px;
+	margin: 12px 0 16px;
+}
+.fc2-segment { display: flex; flex-wrap: wrap; gap: 4px; background: var(--fc2-soft); border-radius: 10px; padding: 4px; width: max-content; max-width: 100%; }
+.fc2-segment a { padding: 6px 12px; border-radius: 7px; text-decoration: none; color: var(--fc2-ink); font-size: 13px; line-height: 1.4; }
+.fc2-segment a:hover { background: #fff; }
+.fc2-segment a.is-active { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); font-weight: 600; }
+.fc2-segment a:focus-visible { outline: 2px solid var(--fc2-blue); outline-offset: 1px; }
+.fc2-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.fc2-filter label { display: grid; gap: 3px; font-size: 12px; color: var(--fc2-muted); }
+.fc2-filter input, .fc2-filter select { min-height: 32px; }
+.fc2-toolbar__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 13px; color: var(--fc2-muted); }
+.fc2-toolbar__meta strong { color: var(--fc2-ink); }
+.fc2-toolbar__meta .button { margin-left: 0; }
+.fc2-toolbar__meta .button .dashicons { vertical-align: text-bottom; font-size: 16px; }
+.fc2-toolbar__meta > strong + span { margin-right: auto; }
+
+/* Kennzahlen */
+.fc2-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.fc2-kpi { background: #fff; border: 1px solid var(--fc2-line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.fc2-kpi__label { margin: 0; color: var(--fc2-muted); font-size: 12px; font-weight: 600; }
+.fc2-kpi__value { margin: 4px 0 6px; font-size: 28px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fc2-kpi__foot { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; }
+.fc2-kpi__prev { color: var(--fc2-muted); }
+.fc2-kpi__hint { margin: 6px 0 0; color: var(--fc2-muted); font-size: 12px; }
+.fc2-delta { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fc2-delta--up { color: var(--fc2-up); }
+.fc2-delta--down { color: var(--fc2-down); }
+.fc2-delta--flat { color: var(--fc2-muted); }
+
+/* Diagramm */
+.fc2-chart__head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: flex-end; margin-bottom: 8px; }
+.fc2-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.fc2-tabs button { border: 1px solid var(--fc2-line); background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; color: var(--fc2-ink); }
+.fc2-tabs button[aria-selected="true"] { background: var(--fc2-ink); border-color: var(--fc2-ink); color: #fff; }
+.fc2-tabs button:focus-visible { outline: 2px solid var(--fc2-blue); outline-offset: 2px; }
+.fc2-legend { display: flex; gap: 14px; font-size: 12px; color: var(--fc2-muted); }
+.fc2-legend__item { display: inline-flex; align-items: center; gap: 6px; }
+.fc2-legend__line { display: inline-block; width: 18px; border-top: 3px solid var(--fc2-accent); }
+.fc2-legend__line--cmp { border-top: 2px dashed #8c8f94; }
+.fc2-svg { display: block; width: 100%; height: auto; }
+.fc2-svg__grid { stroke: #eceef0; stroke-width: 1; }
+.fc2-svg__axis { fill: #8c8f94; font-size: 11px; }
+.fc2-svg__area { fill: rgba(198, 40, 40, .09); }
+.fc2-svg__line { fill: none; stroke: var(--fc2-accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.fc2-svg__cmp { fill: none; stroke: #8c8f94; stroke-width: 1.6; stroke-dasharray: 5 5; }
+.fc2-svg__hit rect { fill: transparent; }
+.fc2-svg__hit circle { fill: #fff; stroke: var(--fc2-accent); stroke-width: 2; opacity: 0; transition: opacity .12s; }
+.fc2-svg__hit:hover circle { opacity: 1; }
+.fc2-svg__hit:hover rect { fill: rgba(0, 0, 0, .03); }
+.fc2-chart__sum { margin: 4px 0 0; color: var(--fc2-muted); font-size: 12px; text-align: right; }
+
+/* Raster */
+.fc2-grid { display: grid; gap: 16px; }
+.fc2-grid > .fc2-panel { margin: 0; }
+.fc2-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
+.fc2-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; }
+.fc2-span-2 { grid-column: span 2; }
+
+/* Trichter */
+.fc2-funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fc2-funnel__row { display: grid; grid-template-columns: 140px 1fr 56px; gap: 10px; align-items: center; font-size: 13px; }
+.fc2-funnel__row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.fc2-funnel__track { height: 10px; background: var(--fc2-soft); border-radius: 99px; overflow: hidden; }
+.fc2-funnel__track span { display: block; height: 100%; border-radius: 99px; background: #8c8f94; }
+.fc2-funnel__row--base .fc2-funnel__track span { background: var(--fc2-ink); }
+.fc2-funnel__row--yes .fc2-funnel__track span { background: var(--fc2-up); }
+.fc2-funnel__row--mid .fc2-funnel__track span { background: var(--fc2-blue); }
+.fc2-funnel__row--no .fc2-funnel__track span { background: #dba617; }
+.fc2-funnel__row--none .fc2-funnel__track span { background: #c3c4c7; }
+
+/* Ranglisten und Tabellen */
+.fc2-rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.fc2-rank__row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.fc2-rank__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fc2-rank__value { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.fc2-rank__value small { font-weight: 600; margin-left: 4px; font-size: 11px; }
+.fc2-rank__bar { display: block; height: 4px; margin-top: 4px; background: var(--fc2-soft); border-radius: 99px; overflow: hidden; }
+.fc2-rank__bar span { display: block; height: 100%; background: var(--fc2-accent); opacity: .75; border-radius: 99px; }
+.fc2-table-wrap { overflow-x: auto; }
+.fc2-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fc2-table th { text-align: left; color: var(--fc2-muted); font-weight: 600; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--fc2-line); white-space: nowrap; }
+.fc2-table td { padding: 7px 8px; border-bottom: 1px solid #f0f0f1; vertical-align: top; }
+.fc2-table tr:last-child td { border-bottom: 0; }
+.fc2-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fc2-table td a { text-decoration: none; }
+.fc2-table td a:hover { text-decoration: underline; }
+
+/* Status-Badges */
+.fc2-badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--fc2-soft); color: var(--fc2-muted); }
+.fc2-badge--ok { background: #e6f4ea; color: var(--fc2-up); }
+.fc2-badge--warn { background: #fcf0d4; color: #8a6100; }
+.fc2-badge--bad { background: #fbe7e7; color: var(--fc2-down); }
+.fc2-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fc2-checks li { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: start; font-size: 13px; }
+.fc2-form-table th { width: 240px; }
+.fc2-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fc2-mono { font-family: Menlo, Consolas, monospace; font-size: 12px; }
+
+/* Was ist neu */
+.fc2-news { position: relative; border: 1px solid #f0c9c9; border-left: 4px solid var(--fc2-accent); background: #fff; border-radius: 10px; padding: 14px 44px 14px 18px; margin: 12px 0 16px; }
+.fc2-news h2 { margin: 0 0 6px; font-size: 15px; }
+.fc2-news ul { margin: 0 0 8px 18px; list-style: disc; }
+.fc2-news li { margin: 2px 0; }
+.fc2-news p { margin: 0; }
+.fc2-news__close { position: absolute; top: 8px; right: 8px; border: 0; background: transparent; cursor: pointer; font-size: 20px; line-height: 1; padding: 6px; color: var(--fc2-muted); border-radius: 6px; }
+.fc2-news__close:hover { background: var(--fc2-soft); color: var(--fc2-ink); }
+.fc2-news__close:focus-visible { outline: 2px solid var(--fc2-blue); }
+
+/* Änderungsprotokoll */
+.fc2-changelog { max-width: 900px; }
+.fc2-changelog h2 { font-size: 18px; margin: 26px 0 8px; padding-top: 14px; border-top: 1px solid var(--fc2-line); }
+.fc2-changelog h2:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.fc2-changelog h3 { font-size: 14px; margin: 16px 0 6px; }
+.fc2-changelog ul { list-style: disc; margin: 0 0 10px 20px; }
+.fc2-changelog li { margin: 3px 0; }
+
+@media (max-width: 1280px) {
+	.fc2-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.fc2-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 782px) {
+	.fc2-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.fc2-grid--2, .fc2-grid--3 { grid-template-columns: minmax(0, 1fr); }
+	.fc2-span-2 { grid-column: auto; }
+	.fc2-funnel__row { grid-template-columns: 110px 1fr 44px; }
+	.fc2-checks li { grid-template-columns: 1fr; gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.fc2-svg__hit circle { transition: none; }
+}

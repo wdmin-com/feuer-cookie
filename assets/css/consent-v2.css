@@ -1,0 +1,350 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
+/* Feuer-Cookie: isolated current consent preferences UI, loaded after frontend.css. */
+/* v1.27.24 — isolated consent preferences redesign. */
+.feuer-cookie-reopen .feuer-cookie-reopen__panel.feuer-cookie-ui-v2:not([hidden]) {
+  position: fixed !important;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  width: min(520px, calc(100vw - 28px)) !important;
+  max-width: calc(100vw - 28px) !important;
+  height: auto !important;
+  max-height: min(690px, calc(100dvh - 32px)) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: #ffffff !important;
+  color: #17222e !important;
+  border: 1px solid #dfe5eb !important;
+  border-radius: 14px !important;
+  box-shadow: 0 24px 80px rgba(5, 15, 30, .28) !important;
+  overflow: hidden !important;
+  z-index: 100001 !important;
+  font-family: inherit;
+  line-height: 1.45;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2, .feuer-cookie-reopen .feuer-cookie-ui-v2 * { box-sizing: border-box; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 [hidden] { display: none !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__header, .feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__header {
+  flex: 0 0 auto;
+  align-items: flex-start;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 23px 24px 18px;
+  margin: 0;
+  background: #fff;
+  border-bottom: 1px solid #e9eef2;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__heading { min-width: 0; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__eyebrow {
+  display: block;
+  margin: 0 0 7px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .095em;
+  color: #69798b;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__title {
+  color: #131e29 !important;
+  font-size: 20px !important;
+  font-weight: 750 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -.025em;
+  margin: 0 0 7px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__description {
+  color: #576677 !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  line-height: 1.45 !important;
+  margin: 0 !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 !important;
+  background: #f5f7f9 !important;
+  color: #4b5969 !important;
+  border: 1px solid #e5eaef !important;
+  border-radius: 8px !important;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__close:hover { background: #e9eef3 !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__close span { font-size: 24px; line-height: 1; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__scroll {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 24px 18px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: #c9d2dc transparent;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent--panel { display: block; margin: 0; padding: 0; background: none; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent--panel .feuer-cookie-consent__groups { display: block; margin: 0; padding: 0; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid #e8edf2 !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding: 14px 0 12px !important;
+  box-shadow: none !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-head {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-items: center;
+  gap: 0 !important;
+  width: 100%;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle {
+  display: flex !important;
+  flex: none !important;
+  flex-direction: row;
+  align-items: center;
+  width: 100% !important;
+  min-width: 0;
+  min-height: 40px;
+  margin: 0;
+  gap: 12px !important;
+  cursor: pointer;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle-copy { flex: 1 1 auto; order: 0; min-width: 0; gap: 3px; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle-copy strong {
+  display: block;
+  color: #152332 !important;
+  font-size: 14px !important;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle-copy > span {
+  color: #667789 !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.35 !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox'] {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  position: relative;
+  display: block;
+  flex: 0 0 38px !important;
+  order: 2;
+  width: 38px !important;
+  height: 22px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: #d8e0e8 !important;
+  border: 1px solid #c5d0da !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  cursor: pointer;
+  transition: background .16s ease;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0,0,0,.14);
+  transition: transform .16s ease;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']:checked { background: #cf352f !important; border-color: #cf352f !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']:checked::before { transform: translateX(16px); }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']:indeterminate { background: #a8b6c3 !important; border-color: #a8b6c3 !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']:disabled { cursor: not-allowed; background: #e8edf2 !important; border-color: #dae1e8 !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle input[type='checkbox']:disabled::before { background: #fafcfd; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__toggle:has(input:disabled) { cursor: default; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  margin: 8px 0 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__badge {
+  display: inline-flex;
+  align-items: center;
+  background: #f2f6f4 !important;
+  border: 0 !important;
+  border-radius: 5px !important;
+  padding: 2px 7px !important;
+  color: #37744f !important;
+  font-size: 11px !important;
+  font-weight: 650;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-toggle,
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-consent__group-toggle.btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: start;
+  flex: 0 0 auto;
+  min-height: 26px !important;
+  height: auto !important;
+  width: auto !important;
+  margin: 0 !important;
+  padding: 2px 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #a12c27 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-decoration: none !important;
+  white-space: normal !important;
+  cursor: pointer;
+}
+/* 2.0.4: Pfeil bei „Dienste anzeigen“ steht in banner-simple.css. */
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group-details {
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px dashed #e1e8ee;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendors { display: grid; gap: 6px; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendor {
+  padding: 10px 12px !important;
+  margin: 0 !important;
+  border: 1px solid #e9edf2 !important;
+  border-radius: 8px !important;
+  background: #fafbfc !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendor-head { display: flex; align-items: center; flex-wrap: nowrap; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendor-head input[type='checkbox'] { margin: 0; flex: 0 0 18px; width: 18px !important; height: 18px !important; accent-color: #c92d2a !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendor-title { color: #1c2d3c !important; font-size: 12px !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__vendor-meta { font-size: 11px !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 15px; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__links a { color: #62748a !important; font-size: 12px; text-decoration: underline !important; text-underline-offset: 3px; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__links a:hover { color: #b9302b !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2__footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 15px 24px 16px;
+  margin: 0;
+  background: #ffffff;
+  border-top: 1px solid #e8edf2;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2__actions-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; width: 100%; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 41px !important;
+  height: auto !important;
+  width: 100% !important;
+  padding: 9px 11px !important;
+  margin: 0 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  text-align: center !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  white-space: normal !important;
+  cursor: pointer;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--outline {
+  background: #ffffff !important;
+  border: 1px solid #cbd4dd !important;
+  color: #25384a !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--outline:hover { background: #f6f8fa !important; border-color: #9ba9b8 !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save {
+  background: #c92e2a !important;
+  border: 1px solid #c92e2a !important;
+  color: #ffffff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action--save:hover { background: #ae2623 !important; border-color: #ae2623 !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action:disabled { opacity: .6 !important; cursor: wait !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__delete {
+  align-self: center;
+  display: inline-block;
+  min-height: 22px;
+  width: auto;
+  padding: 1px 8px;
+  margin: 0;
+  background: transparent !important;
+  border: 0 !important;
+  color: #677888 !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-ui-v2__error:not([hidden]) { font-size: 12px; line-height: 1.4; margin: 0; color: #a12828; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button:focus-visible,
+.feuer-cookie-reopen .feuer-cookie-ui-v2 a:focus-visible,
+.feuer-cookie-reopen .feuer-cookie-ui-v2 input:focus-visible { outline: 2px solid #d12e2b !important; outline-offset: 3px !important; }
+@media (max-width: 640px) {
+  .feuer-cookie-reopen .feuer-cookie-reopen__panel.feuer-cookie-ui-v2:not([hidden]) {
+    inset: auto 8px max(8px, env(safe-area-inset-bottom)) 8px !important;
+    transform: none !important;
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom))) !important;
+    border-radius: 12px !important;
+  }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__header { padding: 16px 17px 14px; }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-reopen__title { font-size: 18px !important; }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2__scroll { padding: 6px 17px 12px; }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2__footer { padding: 12px 17px max(12px, env(safe-area-inset-bottom)); }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 .feuer-cookie-consent__group { padding: 11px 0 10px !important; }
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 button.feuer-cookie-ui-v2__action { min-height: 44px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 input[type='checkbox'],
+  .feuer-cookie-reopen .feuer-cookie-ui-v2 input[type='checkbox']::before { transition: none !important; }
+}
+
+/* Restore touch-pan for nested scroll areas on iOS: a parent touch-action:none
+   takes precedence over descendants and prevents the preferences list scrolling. */
+html.feuer-cookie-lock-scroll,
+body.feuer-cookie-lock-scroll {
+  touch-action: auto !important;
+}
+
+/* Correct mobile trigger positioning: older rules stretched the fixed parent
+   from left to right, which could push the cookie button outside the viewport. */
+@media (max-width: 640px) {
+  .feuer-cookie-reopen.feuer-cookie-reopen--bottom-right {
+    left: auto !important;
+    right: max(12px, env(safe-area-inset-right)) !important;
+    bottom: max(12px, env(safe-area-inset-bottom)) !important;
+    width: 54px !important;
+  }
+  .feuer-cookie-reopen.feuer-cookie-reopen--bottom-left {
+    right: auto !important;
+    left: max(12px, env(safe-area-inset-left)) !important;
+    bottom: max(12px, env(safe-area-inset-bottom)) !important;
+    width: 54px !important;
+  }
+}

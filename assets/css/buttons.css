@@ -1,0 +1,167 @@
+/*
+ * Feuer-Cookie 2.0.5 – wählbare Knopf-Designs für „Alle akzeptieren“,
+ * „Nur notwendige“ und „Einstellungen“ (Banner und Einstellungsdialog).
+ * Gilt auch für die Vorschau in der Verwaltung.
+ */
+:root { --fc-btn-red: #b71c1c; --fc-btn-red-dark: #8e1515; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn,
+.feuer-cookie-banner button.fc-btn,
+.fc-btn-preview button.fc-btn {
+	-webkit-appearance: none !important;
+	appearance: none !important;
+	border-style: solid !important;
+	border-width: 2px !important;
+	box-shadow: none !important;
+	box-sizing: border-box !important;
+	cursor: pointer;
+	font-family: inherit !important;
+	font-size: 14px !important;
+	font-weight: 600 !important;
+	letter-spacing: 0 !important;
+	line-height: 1.2 !important;
+	min-height: 44px !important;
+	padding: 10px 18px !important;
+	text-align: center;
+	text-decoration: none !important;
+	text-transform: none !important;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--filled,
+.feuer-cookie-banner button.fc-btn.fc-btn--filled,
+.fc-btn-preview button.fc-btn.fc-btn--filled {
+	background: var(--fc-btn-red) !important;
+	border-color: var(--fc-btn-red) !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--filled:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--filled:hover,
+.fc-btn-preview button.fc-btn.fc-btn--filled:hover {
+	background: var(--fc-btn-red-dark) !important;
+	border-color: var(--fc-btn-red-dark) !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--outline,
+.feuer-cookie-banner button.fc-btn.fc-btn--outline,
+.fc-btn-preview button.fc-btn.fc-btn--outline {
+	background: transparent !important;
+	border-color: var(--fc-btn-red) !important;
+	color: var(--fc-btn-red) !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--outline:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--outline:hover,
+.fc-btn-preview button.fc-btn.fc-btn--outline:hover {
+	background: var(--fc-btn-red) !important;
+	border-color: var(--fc-btn-red) !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--soft,
+.feuer-cookie-banner button.fc-btn.fc-btn--soft,
+.fc-btn-preview button.fc-btn.fc-btn--soft {
+	background: #fdecec !important;
+	border-color: #fdecec !important;
+	color: var(--fc-btn-red-dark) !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--soft:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--soft:hover,
+.fc-btn-preview button.fc-btn.fc-btn--soft:hover {
+	background: #f9d4d4 !important;
+	border-color: #f9d4d4 !important;
+	color: var(--fc-btn-red-dark) !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--neutral,
+.feuer-cookie-banner button.fc-btn.fc-btn--neutral,
+.fc-btn-preview button.fc-btn.fc-btn--neutral {
+	background: #fff !important;
+	border-color: #8c8c8c !important;
+	color: #1f1f1f !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--neutral:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--neutral:hover,
+.fc-btn-preview button.fc-btn.fc-btn--neutral:hover {
+	background: #f2f2f2 !important;
+	border-color: #1f1f1f !important;
+	color: #1f1f1f !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--dark,
+.feuer-cookie-banner button.fc-btn.fc-btn--dark,
+.fc-btn-preview button.fc-btn.fc-btn--dark {
+	background: #1f1f1f !important;
+	border-color: #1f1f1f !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--dark:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--dark:hover,
+.fc-btn-preview button.fc-btn.fc-btn--dark:hover {
+	background: #000 !important;
+	border-color: #000 !important;
+	color: #fff !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--link,
+.feuer-cookie-banner button.fc-btn.fc-btn--link,
+.fc-btn-preview button.fc-btn.fc-btn--link {
+	background: transparent !important;
+	border-color: transparent !important;
+	color: #1f1f1f !important;
+	min-height: 0 !important;
+	padding: 6px 4px !important;
+	text-decoration: underline !important;
+	text-underline-offset: 3px;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn--link:hover,
+.feuer-cookie-banner button.fc-btn.fc-btn--link:hover,
+.fc-btn-preview button.fc-btn.fc-btn--link:hover {
+	background: transparent !important;
+	color: var(--fc-btn-red) !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn-shape--square,
+.feuer-cookie-banner button.fc-btn.fc-btn-shape--square,
+.fc-btn-preview button.fc-btn.fc-btn-shape--square { border-radius: 4px !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn-shape--rounded,
+.feuer-cookie-banner button.fc-btn.fc-btn-shape--rounded,
+.fc-btn-preview button.fc-btn.fc-btn-shape--rounded { border-radius: 10px !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn-shape--pill,
+.feuer-cookie-banner button.fc-btn.fc-btn-shape--pill,
+.fc-btn-preview button.fc-btn.fc-btn-shape--pill { border-radius: 999px !important; }
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn.fc-btn-text--caps,
+.feuer-cookie-banner button.fc-btn.fc-btn-text--caps,
+.fc-btn-preview button.fc-btn.fc-btn-text--caps {
+	font-size: 13px !important;
+	font-weight: 700 !important;
+	letter-spacing: 0.06em !important;
+	text-transform: uppercase !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn:focus-visible,
+.feuer-cookie-banner button.fc-btn:focus-visible,
+.fc-btn-preview button.fc-btn:focus-visible {
+	outline: 2px solid #1f1f1f !important;
+	outline-offset: 2px !important;
+}
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn[disabled],
+.feuer-cookie-banner button.fc-btn[disabled],
+.fc-btn-preview button.fc-btn[disabled] { cursor: wait; opacity: 0.7; }
+
+/* „Einstellungen“ als Knopf: gleiche Höhe wie die anderen Knöpfe. */
+.feuer-cookie-banner.fc-sbar .fc-sbar__foot { display: flex; justify-content: center; }
+.feuer-cookie-banner.fc-sbar .fc-sbar__actions .fc-btn,
+.feuer-cookie-banner.fc-sbar .fc-sbar__foot .fc-btn:not(.fc-btn--link) { width: 100%; }
+@media (min-width: 783px) {
+	.feuer-cookie-banner.fc-sbar .fc-sbar__foot .fc-btn:not(.fc-btn--link),
+	.feuer-cookie-banner.fc-sbar .fc-sbar__actions .fc-btn { min-width: 168px; width: auto; }
+}
+@media (max-width: 782px) {
+	.feuer-cookie-banner.fc-sbar .fc-sbar__side { gap: 8px; }
+	.feuer-cookie-banner.fc-sbar .fc-sbar__foot .fc-btn:not(.fc-btn--link) { width: 100%; }
+	.feuer-cookie-banner.fc-sbar button.fc-btn { padding-left: 8px !important; padding-right: 8px !important; }
+}
+/* Vorschau in der Verwaltung. */
+.fc-btn-preview { align-items: center; background: #fff; border: 1px solid #dcdcde; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; max-width: 640px; padding: 16px; }
+.fc-btn-preview button.fc-btn { min-width: 150px; }
+.fc-btn-gallery { display: grid; gap: 8px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-top: 10px; max-width: 640px; }
+.fc-btn-gallery figure { margin: 0; }
+.fc-btn-gallery figcaption { color: #50575e; font-size: 12px; margin-top: 4px; }
+.fc-btn-gallery .fc-btn-preview { border: 0; margin: 0; padding: 0; }
+/* Einstellungsdialog: drei Knöpfe nebeneinander ohne Zeilenumbruch. */
+.feuer-cookie-reopen .feuer-cookie-ui-v2 button.fc-btn {
+	padding-left: 8px !important;
+	padding-right: 8px !important;
+}

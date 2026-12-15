@@ -1,0 +1,167 @@
+/*
+ * Feuer-Cookie 1.27.32 – letzte Stilschicht
+ * Schwebender Einstellungs-Button, einheitlicher Einstellungsdialog, Fokus.
+ *
+ * Entwickler: Walter Färber · https://wdmin.com
+ *
+ * Wird nach frontend.css, consent-v2.css und banner-layout.css geladen. Ältere
+ * Schichten arbeiten mit !important; deshalb hier dieselbe Stärke.
+ */
+
+/* ---------- Schwebender Button: weißer Kreis 44 px ---------- */
+body .feuer-cookie-reopen {
+	--fc132-gap: 16px;
+	bottom: max(var(--fc132-gap), calc(env(safe-area-inset-bottom) + 10px)) !important;
+	width: 44px !important;
+	height: 44px !important;
+}
+
+body .feuer-cookie-reopen.feuer-cookie-reopen--bottom-right {
+	bottom: max(var(--fc132-gap), calc(env(safe-area-inset-bottom) + 10px)) !important;
+	width: 44px !important;
+	right: max(var(--fc132-gap), calc(env(safe-area-inset-right) + 10px)) !important;
+	left: auto !important;
+}
+
+body .feuer-cookie-reopen.feuer-cookie-reopen--bottom-left {
+	bottom: max(var(--fc132-gap), calc(env(safe-area-inset-bottom) + 10px)) !important;
+	width: 44px !important;
+	left: max(var(--fc132-gap), calc(env(safe-area-inset-left) + 10px)) !important;
+	right: auto !important;
+}
+
+body .feuer-cookie-reopen .feuer-cookie-reopen__button,
+body .feuer-cookie-reopen .feuer-cookie-reopen__button--cookie {
+	width: 44px !important;
+	height: 44px !important;
+	min-width: 44px !important;
+	min-height: 44px !important;
+	padding: 0 !important;
+	margin: 0 !important;
+	display: grid !important;
+	place-items: center !important;
+	border-radius: 50% !important;
+	background: #ffffff !important;
+	border: 1px solid rgba(15, 23, 42, 0.14) !important;
+	box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14) !important;
+	color: #334155 !important;
+	transform: none !important;
+	transition: color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+body .feuer-cookie-reopen .feuer-cookie-reopen__button::before,
+body .feuer-cookie-reopen .feuer-cookie-reopen__button::after {
+	content: none !important;
+	display: none !important;
+}
+
+body .feuer-cookie-reopen .feuer-cookie-reopen__button:hover,
+body .feuer-cookie-reopen .feuer-cookie-reopen__button[aria-expanded="true"] {
+	color: #c62828 !important;
+	border-color: rgba(198, 40, 40, 0.55) !important;
+	box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18) !important;
+}
+
+body .feuer-cookie-reopen .feuer-cookie-reopen__button svg,
+body .feuer-cookie-reopen .feuer-cookie-reopen__icon {
+	width: 24px !important;
+	height: 24px !important;
+	filter: none !important;
+	opacity: 1 !important;
+	transform: none !important;
+}
+
+/* Beschriftung beim Überfahren mit der Maus (nicht auf Touch-Geräten). */
+body .feuer-cookie-reopen .feuer-cookie-reopen__tip {
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	padding: 6px 10px;
+	border-radius: 6px;
+	background: #0f172a;
+	color: #ffffff;
+	font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+	white-space: nowrap;
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity 0.15s ease;
+}
+
+body .feuer-cookie-reopen--bottom-right .feuer-cookie-reopen__tip { right: 54px; }
+body .feuer-cookie-reopen--bottom-left .feuer-cookie-reopen__tip { left: 54px; }
+
+@media (hover: hover) {
+	body .feuer-cookie-reopen:not(.is-open) .feuer-cookie-reopen__button:hover + .feuer-cookie-reopen__tip,
+	body .feuer-cookie-reopen:not(.is-open) .feuer-cookie-reopen__button:focus-visible + .feuer-cookie-reopen__tip {
+		opacity: 1;
+		visibility: visible;
+	}
+}
+
+/* Dialog aus dem Banner geöffnet: Button bleibt verborgen. */
+body .feuer-cookie-reopen.is-from-banner .feuer-cookie-reopen__button,
+body .feuer-cookie-reopen.is-from-banner .feuer-cookie-reopen__tip {
+	visibility: hidden !important;
+}
+
+/* ---------- Fokus nur bei Tastaturbedienung ---------- */
+body .feuer-cookie-banner :focus:not(:focus-visible),
+body .feuer-cookie-reopen :focus:not(:focus-visible) {
+	outline: none !important;
+}
+
+body .feuer-cookie-banner .feuer-cookie-button:focus:not(:focus-visible) {
+	box-shadow: none !important;
+}
+
+body .feuer-cookie-banner :focus-visible,
+body .feuer-cookie-reopen :focus-visible {
+	outline: 2px solid #1d4ed8 !important;
+	outline-offset: 2px !important;
+}
+
+/* ---------- Entwicklerhinweis im Dialog ---------- */
+body .feuer-cookie-ui-v2__credit {
+	display: block;
+	margin-top: 6px;
+	font-size: 11px;
+	line-height: 1.4;
+	color: #64748b;
+}
+
+body .feuer-cookie-ui-v2__credit a {
+	color: inherit !important;
+	text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body .feuer-cookie-reopen .feuer-cookie-reopen__button,
+	body .feuer-cookie-reopen .feuer-cookie-reopen__tip {
+		transition: none !important;
+	}
+}
+
+body .feuer-cookie-banner .feuer-cookie-banner__foot { flex-wrap: wrap; }
+body .feuer-cookie-banner .feuer-cookie-banner__credit { flex-basis: 100%; margin-top: 4px; }
+
+/* ---------- Banner: kein Fokusrahmen am Dialog-Container ---------- */
+body [data-feuer-cookie-banner] [tabindex="-1"]:focus,
+body [data-feuer-cookie-banner][tabindex="-1"]:focus {
+	outline: none !important;
+}
+
+/* ---------- 2.0.0: Consent-ID im Einstellungsdialog ---------- */
+body .feuer-cookie-ui-v2__consent-id {
+	margin: 10px 0 2px;
+	font-size: 12px;
+	color: #646970;
+}
+body .feuer-cookie-ui-v2__consent-id code {
+	font-size: 12px;
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: #f0f0f1;
+	color: #1d2327;
+	letter-spacing: .04em;
+}

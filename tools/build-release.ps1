@@ -1,7 +1,7 @@
 param(
     [string]$Version = '',
     [string]$SourcePath = '',
-    [string]$BaseUrl = 'https://wdmin.com/plugins/feuer-cookie/',
+    [string]$BaseUrl = 'https://wdmin.com/projekt/plugins/feuer-cookie/',
     [switch]$SkipZip
 )
 
@@ -382,8 +382,8 @@ if (-not $SkipZip) {
 }
 
 $changelogHtml = Get-LatestChangelogHtml -HistoryPath $historyFile -Version $Version
-$versionDownloadUrl = $normalizedBaseUrl + 'release/' + $Version + '/feuer-cookie.zip'
-$latestDownloadUrl = $normalizedBaseUrl + 'release/latest/feuer-cookie.zip'
+$versionDownloadUrl = $normalizedBaseUrl + 'feuer-cookie-' + $Version + '.zip'
+$latestDownloadUrl = $normalizedBaseUrl + 'feuer-cookie.zip'
 
 if ($SkipZip) {
     throw 'A release manifest cannot be generated without the signed ZIP package. Remove -SkipZip.'

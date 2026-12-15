@@ -1,0 +1,25 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
+.feuer-live-wrap {max-width: 1500px;}
+.feuer-live-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0;}
+.feuer-live-card, .feuer-live-box {background:#fff;border:1px solid #d9e0e7;border-radius:8px;box-shadow:0 1px 3px rgba(15,30,50,.04);}
+.feuer-live-card {padding:20px;display:flex;flex-direction:column;gap:7px;}
+.feuer-live-card span {color:#5c6874;font-size:13px;}
+.feuer-live-card strong {font-size:32px;line-height:1.15;color:#142433;}
+.feuer-live-card small {font-size:12px;color:#687583;}
+.feuer-live-layout {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr);gap:16px;align-items:start;margin-bottom:16px;}
+.feuer-live-box {min-width:0;overflow:hidden;}
+.feuer-live-box-head {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid #e5eaf0;}
+.feuer-live-box-head h2 {margin:0;font-size:17px;}
+.feuer-live-box-head span {font-size:12px;color:#576474;}
+.feuer-live-scroll {max-height:540px;overflow:auto;}
+.feuer-live-box table {border:none;min-width:560px;}
+.feuer-live-box td,.feuer-live-box th {vertical-align:middle;padding:10px;overflow-wrap:anywhere;}
+.feuer-live-help {padding:0 18px;color:#687583;}
+.feuer-live-timeline {padding:0 22px 16px 40px;max-height:540px;overflow:auto;}
+.feuer-live-timeline li {padding:8px 0;border-bottom:1px solid #edf0f3;overflow-wrap:anywhere;}
+.feuer-live-timeline li strong {display:block;color:#172633;}
+.feuer-live-timeline li small {color:#687583;}
+@media(max-width:1000px){.feuer-live-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.feuer-live-metrics{grid-template-columns:minmax(0,1fr)}.feuer-live-card{padding:14px}}
+
+.feuer-live-box table{min-width:1150px}.feuer-live-box td{white-space:normal}.feuer-live-box .feuer-live-scroll{scrollbar-gutter:stable}

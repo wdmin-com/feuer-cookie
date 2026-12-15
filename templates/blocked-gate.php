@@ -1,5 +1,8 @@
 <?php
 /**
+ * Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com
+ */
+/**
  * IP-Sperrseiten-Template.
  *
  * @var Feuer_Cookie_Plugin $plugin

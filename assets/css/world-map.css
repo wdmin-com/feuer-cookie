@@ -1,0 +1,37 @@
+/* Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com */
+/* Feuer-Cookie country map: admin only, with local Natural Earth paths. */
+.feuer-world-panel { overflow: hidden; }
+.feuer-world-header { display: flex; gap: 18px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.feuer-world-header h2 { margin: 0 0 8px; }
+.feuer-world-header p { max-width: 650px; color: #5d6878; margin: 0 0 12px; }
+.feuer-world-header nav { display: flex; flex-wrap: wrap; gap: 7px; }
+.feuer-world-map-shell { background: #f8fafc; border: 1px solid #e1e8ef; border-radius: 10px; padding: 12px; margin-top: 14px; }
+.feuer-world-map-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.feuer-world-map-controls { text-align: right; margin: 0 0 5px; }
+.feuer-world-map-shell.is-zoomed .feuer-country-map { min-width: 900px; }
+.feuer-country-map { display: block; width: 100%; min-width: 540px; height: auto; max-height: 565px; }
+.feuer-country-map path { stroke: #fff; stroke-width: .6; stroke-linejoin: round; fill: #e4eaf0; transition: fill .15s, stroke .15s; }
+.feuer-country-map path[data-country]:not([data-country=""]) { cursor: pointer; }
+.feuer-country-map .feuer-world-level-0 { fill: #e4eaf0; }
+.feuer-country-map .feuer-world-level-1 { fill: #fde6e3; }
+.feuer-country-map .feuer-world-level-2 { fill: #f6b7b0; }
+.feuer-country-map .feuer-world-level-3 { fill: #ec7c75; }
+.feuer-country-map .feuer-world-level-4 { fill: #d84a4b; }
+.feuer-country-map .feuer-world-level-5 { fill: #a71d33; }
+.feuer-country-map path[data-country]:hover, .feuer-country-map path[data-country]:focus-visible { stroke: #101828; stroke-width: 1.8; outline: none; }
+.feuer-world-tooltip { min-height: 24px; font-size: 14px; line-height: 1.45; margin: 7px 0 0; color: #334155; }
+.feuer-world-legend { display: flex; align-items: center; gap: 7px 12px; flex-wrap: wrap; font-size: 12px; color: #667085; margin: 14px 0 10px; }
+.feuer-world-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.feuer-world-legend i { display: block; width: 18px; height: 13px; border: 1px solid #e2e8f0; border-radius: 2px; }
+.feuer-world-legend__empty { background: #e4eaf0; }
+.feuer-world-legend__1 { background: #fde6e3; }
+.feuer-world-legend__2 { background: #f6b7b0; }
+.feuer-world-legend__3 { background: #ec7c75; }
+.feuer-world-legend__4 { background: #d84a4b; }
+.feuer-world-legend__5 { background: #a71d33; }
+@media (max-width: 600px) {
+  .feuer-world-map-shell { padding: 6px; }
+  .feuer-country-map { min-width: 0; width: 100%; }
+  .feuer-world-header nav a { min-height: 36px; display: inline-flex; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) { .feuer-country-map path { transition: none; } }

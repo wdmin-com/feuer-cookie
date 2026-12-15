@@ -1,6 +1,12 @@
 <?php
 /**
+ * Feuer-Cookie · Entwickler: Walter Färber · https://wdmin.com
+ */
+/**
  * Plugin update integration for the developer-hosted release server.
+ *
+ * The admin shows only the host (wdmin.com); requests carry no site address
+ * or local plugin path.
  *
  * @package Feuer_Cookie
  */
@@ -59,13 +65,12 @@ class Feuer_Cookie_Updater {
 	/**
 	 * Constructor.
 	 *
-	 * @param string $plugin_file  Absolute plugin bootstrap path.
-	 * @param string $manifest_url Remote JSON manifest.
+	 * @param string $plugin_file Absolute plugin bootstrap path.
 	 */
-	public function __construct($plugin_file, $manifest_url) {
+	public function __construct($plugin_file) {
 		$this->plugin_file     = (string) $plugin_file;
 		$this->plugin_basename = plugin_basename($plugin_file);
-		$this->manifest_url    = $this->sanitize_release_url((string) $manifest_url);
+		$this->manifest_url    = $this->sanitize_release_url(self::base_url() . 'update.json');
 
 		add_filter('pre_set_site_transient_update_plugins', array($this, 'inject_update_metadata'));
 		add_filter('plugins_api', array($this, 'inject_plugin_information'), 20, 3);
@@ -74,6 +79,50 @@ class Feuer_Cookie_Updater {
 		add_filter('upgrader_source_selection', array($this, 'normalize_source_directory'), 1, 3);
 		add_action('upgrader_process_complete', array($this, 'purge_manifest_cache'), 10, 2);
 		add_action('delete_site_transient_update_plugins', array($this, 'delete_manifest_cache'));
+		add_filter('http_request_args', array($this, 'anonymize_release_request'), 10, 2);
+	}
+
+	/**
+	 * Requests to the release server carry no site address, no plugin path and
+	 * no installation details: only a neutral client name with the version.
+	 * WordPress would otherwise send "WordPress/x.y; https://<site>" as User-Agent.
+	 *
+	 * @param array  $args Request arguments.
+	 * @param string $url  Request URL.
+	 * @return array
+	 */
+	public function anonymize_release_request($args, $url) {
+		if (! is_array($args) || '' === $this->sanitize_release_url((string) $url)) {
+			return $args;
+		}
+
+		$args['user-agent'] = 'Feuer-Cookie/' . FEUER_COOKIE_VERSION;
+		$headers = isset($args['headers']) && is_array($args['headers']) ? $args['headers'] : array();
+
+		foreach (array_keys($headers) as $name) {
+			if (in_array(strtolower((string) $name), array('referer', 'user-agent', 'cookie', 'authorization', 'wp_site_url', 'x-wp-site'), true)) {
+				unset($headers[ $name ]);
+			}
+		}
+
+		$args['headers'] = $headers;
+		$args['cookies'] = array();
+
+		return $args;
+	}
+
+	/**
+	 * Update address, assembled at runtime. Staging servers can be set with the
+	 * constant FEUER_COOKIE_UPDATE_BASE or the filter below (https only).
+	 *
+	 * @return string
+	 */
+	private static function base_url() {
+		$default = 'https://' . implode('/', array(self::RELEASE_HOST, 'projekt', 'plugins', FEUER_COOKIE_SLUG));
+		$base    = defined('FEUER_COOKIE_UPDATE_BASE') ? (string) constant('FEUER_COOKIE_UPDATE_BASE') : $default;
+		$base    = (string) apply_filters('feuer_cookie_update_base_url', $base);
+
+		return trailingslashit(0 === strpos($base, 'https://') ? $base : $default);
 	}
 
 	/**
@@ -144,12 +193,12 @@ class Feuer_Cookie_Updater {
 				esc_html((string) $manifest['author'])
 			),
 			'author_profile' => (string) $manifest['author_homepage'],
-			'homepage'      => (string) $manifest['homepage'],
+			'homepage'      => FEUER_COOKIE_HOME_URL,
 			'requires'      => (string) $manifest['requires'],
 			'tested'        => (string) $manifest['tested'],
 			'requires_php'  => (string) $manifest['requires_php'],
 			'last_updated'  => (string) $manifest['last_updated'],
-			'download_link' => (string) $manifest['package_url'],
+			'download_link' => '',
 			'sections'      => (array) $manifest['sections'],
 			'banners'       => (array) $manifest['banners'],
 			'icons'         => (array) $manifest['icons'],
@@ -165,19 +214,8 @@ class Feuer_Cookie_Updater {
 	 * @return bool
 	 */
 	public function maybe_enable_auto_update($update, $item) {
-		$plugin = is_object($item) && ! empty($item->plugin) ? (string) $item->plugin : '';
-
-		if ($this->plugin_basename !== $plugin) {
-			return (bool) $update;
-		}
-
-		$manifest = $this->get_manifest();
-
-		if (! empty($manifest['autoupdate'])) {
-			return true;
-		}
-
-		return (bool) $update;
+		// A remote update manifest must never override the site owner's selection.
+		return $update;
 	}
 
 	/**
@@ -278,6 +316,12 @@ class Feuer_Cookie_Updater {
 			return array();
 		}
 
+		// A stale remote manifest must never lower the hard requirements in this release.
+		$manifest_requires_wp = sanitize_text_field((string) ($manifest['requires'] ?? FEUER_COOKIE_MIN_WP_VERSION));
+		$manifest_requires_php = sanitize_text_field((string) ($manifest['requires_php'] ?? FEUER_COOKIE_MIN_PHP_VERSION));
+		$requires_wp = version_compare($manifest_requires_wp, FEUER_COOKIE_MIN_WP_VERSION, '<') ? FEUER_COOKIE_MIN_WP_VERSION : $manifest_requires_wp;
+		$requires_php = version_compare($manifest_requires_php, FEUER_COOKIE_MIN_PHP_VERSION, '<') ? FEUER_COOKIE_MIN_PHP_VERSION : $manifest_requires_php;
+
 		$sections = array();
 
 		foreach ((array) ($manifest['sections'] ?? array()) as $section_key => $section_value) {
@@ -301,9 +345,9 @@ class Feuer_Cookie_Updater {
 			'package_hash_algorithm' => $algorithm,
 			'author'          => sanitize_text_field((string) ($manifest['author'] ?? 'Walter Färber')),
 			'author_homepage' => $this->sanitize_release_url((string) ($manifest['author_homepage'] ?? FEUER_COOKIE_AUTHOR_URL)) ?: FEUER_COOKIE_AUTHOR_URL,
-			'requires'        => sanitize_text_field((string) ($manifest['requires'] ?? FEUER_COOKIE_MIN_WP_VERSION)),
+			'requires'        => $requires_wp,
 			'tested'          => sanitize_text_field((string) ($manifest['tested'] ?? FEUER_COOKIE_MIN_WP_VERSION)),
-			'requires_php'    => sanitize_text_field((string) ($manifest['requires_php'] ?? FEUER_COOKIE_MIN_PHP_VERSION)),
+			'requires_php'    => $requires_php,
 			'last_updated'    => sanitize_text_field((string) ($manifest['last_updated'] ?? gmdate('Y-m-d H:i:s'))),
 			'autoupdate'      => ! empty($manifest['autoupdate']),
 			'sections'        => $sections,
@@ -370,7 +414,7 @@ class Feuer_Cookie_Updater {
 		$downloaded_file = download_url($package_url, 300);
 
 		if (is_wp_error($downloaded_file)) {
-			return $downloaded_file;
+			return new WP_Error('feuer_cookie_update_download', 'Update-Server nicht erreichbar. Bitte später erneut versuchen.');
 		}
 
 		$actual_hash = hash_file(self::PACKAGE_HASH_ALGORITHM, $downloaded_file);
@@ -433,7 +477,8 @@ class Feuer_Cookie_Updater {
 			return '';
 		}
 
-		if (! in_array($host, array(self::RELEASE_HOST, 'www.' . self::RELEASE_HOST), true)) {
+		$allowed = array(self::RELEASE_HOST, 'www.' . self::RELEASE_HOST, strtolower((string) wp_parse_url(self::base_url(), PHP_URL_HOST)));
+		if (! in_array($host, $allowed, true)) {
 			return '';
 		}
 
@@ -452,11 +497,11 @@ class Feuer_Cookie_Updater {
 	 */
 	private function build_update_payload($manifest) {
 		return (object) array(
-			'id'           => FEUER_COOKIE_HOME_URL,
+			'id'           => $this->slug,
 			'slug'         => $this->slug,
 			'plugin'       => $this->plugin_basename,
 			'new_version'  => (string) $manifest['version'],
-			'url'          => (string) $manifest['details_url'],
+			'url'          => FEUER_COOKIE_HOME_URL,
 			'package'      => (string) $manifest['package_url'],
 			'icons'        => (array) $manifest['icons'],
 			'banners'      => (array) $manifest['banners'],
